@@ -58,3 +58,7 @@ __pycache__/
 
 # Public extension example build output
 examples/**/dist/
+
+# Pi, Claude
+.pi/*
+.claude/*
