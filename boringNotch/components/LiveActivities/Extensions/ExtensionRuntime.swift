@@ -52,6 +52,8 @@ final class ExtensionRuntime {
     private let settings: Settings
     private let activities: Activities?
     private let activityView: ActivityView?
+    private let sneakPeek: Activities?
+    private let sneakPeekView: TabViewV2?
     private let tabs: Activities?
     private let tabView: TabView?
     private let tabViewV2: TabViewV2?
@@ -92,6 +94,13 @@ final class ExtensionRuntime {
         } else {
             activities = nil
             activityView = nil
+        }
+        if manifest.capabilities?.contains("sneakPeeks") == true {
+            sneakPeek = try symbol("bn_extension_sneak_peek_v1", Activities.self)
+            sneakPeekView = try symbol("bn_extension_sneak_peek_view_v1", TabViewV2.self)
+        } else {
+            sneakPeek = nil
+            sneakPeekView = nil
         }
         if manifest.capabilities?.contains("tabs") == true {
             tabs = try symbol("bn_extension_tabs_v1", Activities.self)
@@ -137,6 +146,26 @@ final class ExtensionRuntime {
         let snapshot: ExtensionActivitySnapshot = try decodeSnapshot(activities(instance))
         try snapshot.validate()
         return snapshot
+    }
+
+    func sneakPeekSnapshot() throws -> ExtensionSneakPeekSnapshot {
+        guard let instance, let sneakPeek else { return ExtensionSneakPeekSnapshot(sequence: 0, sneakPeek: nil) }
+        let snapshot: ExtensionSneakPeekSnapshot = try decodeSnapshot(sneakPeek(instance))
+        try snapshot.validate()
+        return snapshot
+    }
+
+    func sneakPeekController(id: String, context: ExtensionSneakPeekLayoutContext) -> NSViewController? {
+        guard let instance, let sneakPeekView, context.isValid,
+              let descriptor = try? sneakPeekSnapshot().sneakPeek, descriptor.id == id,
+              let data = try? JSONEncoder().encode(context),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        let pointer = id.withCString { peekID in
+            json.withCString { sneakPeekView(instance, peekID, $0) }
+        }
+        guard let pointer else { return nil }
+        // Fresh +1 ownership per mount/display, just like native tab controllers.
+        return Unmanaged<NSViewController>.fromOpaque(pointer).takeRetainedValue()
     }
 
     func tabSnapshot() throws -> ExtensionTabSnapshot {

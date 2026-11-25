@@ -119,7 +119,7 @@ The host handles camera clearance, width animation, display eligibility, selecti
 
 ## Independent lower sneak peeks (planned)
 
-**Contract stage only: the exports, host advertisement, settings and presentation described here are not implemented yet.** Existing activity/tab APIs are unchanged.
+**Partial implementation only:** typed snapshot/context validation and capability-gated runtime exports are implemented and exercised by `bash examples/peek-runtime/smoke.sh`. Host advertisement, command reconciliation, settings and presentation integration are not implemented yet; this is not an available feature. Existing activity/tab APIs are unchanged.
 
 The `sneakPeeks` capability is independent of `liveActivities` and `tabs`. It supplies the below-notch presentation, not a third activity region, mirrored-notification queue, or expanded workspace. An extension may provide peeks without publishing any activity. Pairing an activity with a peek is extension behavior; withdrawing one does not automatically withdraw the other.
 

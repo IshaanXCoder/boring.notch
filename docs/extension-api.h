@@ -77,7 +77,8 @@ enum BNExtensionActivityRegion {
 void *bn_extension_activity_view_v1(void *instance, const char *activity_id,
                                    int32_t region, const char *display_id);
 
-/* Planned sneak-peek capability; not implemented yet.
+/* Planned sneak-peek capability; runtime decoding/factories only so far.
+ * Host advertisement and presentation integration are not implemented yet.
  * Required when manifest capabilities includes "sneakPeeks". Independent of
  * liveActivities and tabs; never use activity region 2 for this content.
  * Hosts implementing this contract advertise sneakPeekVersion: 1 in update
@@ -124,7 +125,8 @@ void *bn_extension_activity_view_v1(void *instance, const char *activity_id,
  */
 const char *bn_extension_sneak_peek_v1(void *instance);
 
-/* Planned native lower-peek factory. NEW +1 retained NSViewController for each
+/* Native lower-peek factory (not yet integrated into host presentation).
+ * NEW +1 retained NSViewController for each
  * mount/display. Host consumes that retain. NULL means no content on that
  * display; it does not restore an older peek. Strings are borrowed for this
  * call only. Controllers retain their model independently of instance and must
@@ -132,6 +134,7 @@ const char *bn_extension_sneak_peek_v1(void *instance);
  *
  * {"displayID":"display-uuid","contentSize":{"width":200,"height":28}}
  *
+ * displayID is a display UUID string or null, following tab context conventions.
  * Dimensions above are illustrative, not ABI constants. Host supplies finite
  * positive macOS-point bounds derived from built-in lower-peek layout, clips
  * content and owns outer padding/transitions. Preferred size cannot resize the
