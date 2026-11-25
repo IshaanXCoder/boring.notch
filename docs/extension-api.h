@@ -77,6 +77,72 @@ enum BNExtensionActivityRegion {
 void *bn_extension_activity_view_v1(void *instance, const char *activity_id,
                                    int32_t region, const char *display_id);
 
+/* Planned sneak-peek capability; not implemented yet.
+ * Required when manifest capabilities includes "sneakPeeks". Independent of
+ * liveActivities and tabs; never use activity region 2 for this content.
+ * Hosts implementing this contract advertise sneakPeekVersion: 1 in update
+ * JSON. Missing advertisement means unsupported, including on older v1 hosts.
+ *
+ * Borrowed NUL-terminated UTF-8 JSON, at most 65,536 bytes excluding NUL.
+ * Host copies before its next extension call. NULL is an invalid snapshot.
+ *
+ * {"sequence":1,"sneakPeek":{"id":"agent-finished","displays":["display-uuid"]}}
+ * {"sequence":1,"sneakPeek":null}
+ *
+ * One publication per provider. sequence is an integer in 0...9007199254740991,
+ * scoped to the runtime instance. Zero is for the initial empty snapshot only.
+ * Every nonempty new publication requires a strictly increasing sequence.
+ * IDs follow the activity local-ID grammar/limit. Optional displays follows
+ * the activity count/string limits; omit for currently hosted eligible displays.
+ * An empty array targets none. No duration, expiresAt, priority or surface.
+ *
+ * Notify with command(context, "sneakPeeks.changed", 0). Host defers/coalesces
+ * reconciliation; only the latest snapshot is accepted, not every callback.
+ * Higher sequence replaces this provider's previous publication and competing
+ * peeks on its target displays. Same-sequence rereads never replay a displaced,
+ * withdrawn or host-dismissed peek, or change its ID/targets. Lower sequences
+ * are stale. Update live content through the controller's own observable state.
+ * To withdraw, return sneakPeek:null at the current or a higher sequence and
+ * notify. Withdrawal clears only this runtime's owned presentation; it cannot
+ * remove a newer provider's content. A withdrawn sequence cannot reactivate.
+ *
+ * No host timeout: extension code owns timing and explicit withdrawal. One
+ * active lower peek per display, shared with built-ins, latest acceptance wins.
+ * No queue, cycling, precedence or restoration of overwritten content. Invalid
+ * snapshots withdraw only this provider's current peeks. Disable/destroy clears
+ * ownership before instance teardown; callbacks after destroy are forbidden.
+ *
+ * Desktop closed-notch only. An active peek blocks hover-to-open; clicking or
+ * gesturing can still open. Opening hides the content; closing consumes it.
+ * Incidental close/reposition while already closed is not an unpublish request.
+ * Lock/sleep/session inactivity clears peeks and consumes unavailable requests.
+ * Disconnected/non-hosted targets are cleared. No automatic replay on wake,
+ * unlock, display reconnect, or fullscreen becoming eligible: publish a higher
+ * sequence. Playback-specific preferences do not gate extension peeks.
+ * A host per-extension fullscreen toggle defaults off; unless enabled, respect
+ * closed-notch fullscreen suppression and consume suppressed requests.
+ */
+const char *bn_extension_sneak_peek_v1(void *instance);
+
+/* Planned native lower-peek factory. NEW +1 retained NSViewController for each
+ * mount/display. Host consumes that retain. NULL means no content on that
+ * display; it does not restore an older peek. Strings are borrowed for this
+ * call only. Controllers retain their model independently of instance and must
+ * remain safe/inert through removal/destroy transitions.
+ *
+ * {"displayID":"display-uuid","contentSize":{"width":200,"height":28}}
+ *
+ * Dimensions above are illustrative, not ABI constants. Host supplies finite
+ * positive macOS-point bounds derived from built-in lower-peek layout, clips
+ * content and owns outer padding/transitions. Preferred size cannot resize the
+ * notch. Host may remount on bounds/display/publication changes; ordinary live
+ * updates do not remount. Keep durable state in the extension model.
+ * Native mouse controls are supported within bounds. This is not the tab
+ * keyboard-focus, popover keep-open, or window-resizing API.
+ */
+void *bn_extension_sneak_peek_view_v1(void *instance, const char *peek_id,
+                                    const char *context_json);
+
 /* Required when manifest capabilities includes "tabs". Tabs are independent of
  * liveActivities; a bundle can provide either capability or both.
  * Borrowed NUL-terminated UTF-8 JSON, at most 65,536 bytes. Same lifetime and

@@ -67,7 +67,9 @@ The host reserves the current display's camera width plus edge clearance. Each s
 
 Only side contents transition; the protected center never slides across the camera. Width measurement renders one copy of provider content, avoiding duplicate timers or AppKit controllers. Extensions return a fresh controller for each region/display. Horizontal browsing is owned by the activity stack; media track gestures apply only when music owns the slot and the stack is not browsable.
 
-Hello/onboarding, the full-width Now Playing fallback notice, the expanded notch workspace, and legacy lower OSD/music peeks remain system presentations. They are not forced into a two-region collapsed activity. An extension does not replace these surfaces through this API.
+Hello/onboarding, the full-width Now Playing fallback notice, the expanded notch workspace, and legacy lower OSD/music peeks remain system presentations. They are not forced into a two-region collapsed activity. An extension does not replace these surfaces through this activity API.
+
+The planned [independent lower sneak-peek capability](extensions.md#independent-lower-sneak-peeks-planned) adds a separate JSON/native-view contribution, not another activity region or an association with the selected activity. Its last-publication-wins lower slot has no queue or restoration; extension code owns publication timing and withdrawal. Upper activity selection and fallback remain unchanged. This capability is documented for implementation and is not available in the current host yet.
 
 ## Independent extensions
 
