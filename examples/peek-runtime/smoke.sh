@@ -2,20 +2,20 @@
 # Copyright (c) 2026 Harsh Vardhan Goswami (@theboringhumane).
 # Attribution applies to the extension platform contributions.
 
-# Stage3 runtime-only ABI regression fixture. No host presentation integration.
+# Stage3 ABI and Stage4 manager regressions. No host rendering integration.
 set -euo pipefail
 cd "$(dirname "$0")"
 root="$(cd ../.. && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/peek-runtime-smoke.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
-mkdir -p "$scratch/home"
-for variant in complete undeclared missing-snapshot missing-view; do
+for variant in complete undeclared missing-snapshot missing-view manager-a manager-b; do
   bundle="$scratch/$variant.bnplugin"
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   flags=()
   case "$variant" in
     missing-snapshot) flags=(-D MISSING_SNAPSHOT) ;;
     missing-view) flags=(-D MISSING_VIEW) ;;
+    manager-a|manager-b) flags=(-D MANAGER_FIXTURE) ;;
   esac
   xcrun swiftc -swift-version 5 -emit-library ${flags[@]+"${flags[@]}"} \
     -module-name "PeekFixture${variant//-/}" Fixture.swift -o "$bundle/Contents/MacOS/Fixture"
@@ -43,4 +43,16 @@ xcrun swiftc -swift-version 5 -strict-concurrency=complete -D DEBUG -parse-as-li
   "$source/Extensions/ExtensionTabDescriptor.swift" \
   "$source/Extensions/ExtensionSneakPeekDescriptor.swift" \
   "$source/Extensions/ExtensionRuntime.swift" smoke.swift -o "$scratch/smoke"
-CFFIXED_USER_HOME="$scratch/home" BN_ALLOW_DEVELOPMENT_EXTENSIONS=1 "$scratch/smoke" "$scratch"
+BN_ALLOW_DEVELOPMENT_EXTENSIONS=1 "$scratch/smoke" "$scratch"
+
+mkdir -p "$scratch/installed"
+for variant in manager-a manager-b; do
+  mv "$scratch/$variant.bnplugin" "$scratch/installed/org.example.peek.$variant.bnplugin"
+done
+xcrun swiftc -swift-version 5 -D DEBUG -parse-as-library \
+  "$source/Core/"*.swift "$source/LiveActivityCenter.swift" \
+  "$source/Extensions/"*.swift manager-smoke.swift -o "$scratch/manager-smoke"
+# manager-smoke injects a fresh UUID defaults suite and removes it on exit.
+# Development signatures bypass approval without writing to the real trust store.
+BN_ALLOW_DEVELOPMENT_EXTENSIONS=1 \
+BN_EXTENSION_TEST_DIRECTORY="$scratch/installed" "$scratch/manager-smoke"

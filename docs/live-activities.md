@@ -69,7 +69,7 @@ Only side contents transition; the protected center never slides across the came
 
 Hello/onboarding, the full-width Now Playing fallback notice, the expanded notch workspace, and legacy lower OSD/music peeks remain system presentations. They are not forced into a two-region collapsed activity. An extension does not replace these surfaces through this activity API.
 
-The planned [independent lower sneak-peek capability](extensions.md#independent-lower-sneak-peeks-planned) adds a separate JSON/native-view contribution, not another activity region or an association with the selected activity. Its last-publication-wins lower slot has no queue or restoration; extension code owns publication timing and withdrawal. Upper activity selection and fallback remain unchanged. This capability is documented for implementation and is not available in the current host yet.
+The planned [independent lower sneak-peek capability](extensions.md#independent-lower-sneak-peeks-planned) adds a separate JSON/native-view contribution, not another activity region or an association with the selected activity. Its last-publication-wins lower slot has no queue or restoration; extension code owns publication timing and withdrawal. Upper activity selection and fallback remain unchanged. Stage4 now reconciles extension publications into the app-lifetime `LowerSneakPeekStore.shared` and applies host-supplied session/display/fullscreen eligibility. Built-ins still use their legacy lower path: migration, mounting and hover/open-close integration remain deferred to Stages5/6. The capability is not renderable yet, so public `sneakPeekVersion` advertisement is intentionally withheld until Stage6.
 
 ## Independent extensions
 

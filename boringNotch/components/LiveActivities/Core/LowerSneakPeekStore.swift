@@ -25,6 +25,8 @@ struct LowerSneakPeekPublication: Equatable, Sendable {
 /// before publishing; an empty set consumes a request without making it visible.
 @MainActor
 final class LowerSneakPeekStore: ObservableObject {
+    static let shared = LowerSneakPeekStore()
+
     @Published private(set) var revision: UInt64 = 0
 
     private struct Runtime {

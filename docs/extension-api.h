@@ -77,8 +77,11 @@ enum BNExtensionActivityRegion {
 void *bn_extension_activity_view_v1(void *instance, const char *activity_id,
                                    int32_t region, const char *display_id);
 
-/* Planned sneak-peek capability; runtime decoding/factories only so far.
- * Host advertisement and presentation integration are not implemented yet.
+/* Partial sneak-peek capability through Stage4: runtime exports, manager
+ * reconciliation/cleanup, eligibility and fullscreen settings are implemented.
+ * Built-in migration, native mounting and hover/open-close integration remain
+ * deferred. Public sneakPeekVersion advertisement is intentionally deferred
+ * until Stage6 can render; the current host does NOT advertise support.
  * Required when manifest capabilities includes "sneakPeeks". Independent of
  * liveActivities and tabs; never use activity region 2 for this content.
  * Hosts implementing this contract advertise sneakPeekVersion: 1 in update

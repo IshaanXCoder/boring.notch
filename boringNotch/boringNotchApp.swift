@@ -9,6 +9,7 @@
 //
 
 import AVFoundation
+import Combine
 import Defaults
 import KeyboardShortcuts
 import Sparkle
@@ -144,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var activeDisplayObserver: NSObjectProtocol?
     private var displayModeTask: Task<Void, Never>?
     private var observedDisplayMode: DisplayMode?
+    private var peekPolicySubscriptions = Set<AnyCancellable>()
 
     /// Kept for existing internal readers; the state itself moved to the manager.
     var windows: [String: NSWindow] { windowManager.windows }
@@ -180,6 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             screenUnlockedObserver = nil
         }
         MainActor.assumeIsolated {
+            peekPolicySubscriptions.removeAll()
+            windowManager.onDesktopTargetsChanged = nil
             ExtensionManager.shared.stop()
             BuiltinLiveActivitySource.shared.stop()
             MusicManager.shared.destroy()
@@ -205,14 +209,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func onScreenUnlocked(_ notification: Notification) {
-        ExtensionManager.shared.setScreenLocked(false)
-        windowManager.screenUnlocked()
+        ExtensionManager.shared.setScreenLocked(false) {
+            windowManager.screenUnlocked()
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsWindowController.shared.setCamera(camera)
         BuiltinLiveActivitySource.shared.start()
-        ExtensionManager.shared.start()
+        ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
+            let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
+            // Match BoringViewModel's effective closed-notch fullscreen gate,
+            // including the detector's now-playing-only filtering.
+            let suppressed = Defaults[.hideNotchOption] == .never ? Set<String>() :
+                Set(FullscreenMediaDetector.shared.fullscreenStatus.filter { $0.value }.keys)
+            return ExtensionManager.SneakPeekEligibility(
+                hostedDisplays: hosted, fullscreenSuppressedDisplays: suppressed)
+        }
+        windowManager.onDesktopTargetsChanged = {
+            ExtensionManager.shared.sneakPeekEligibilityDidChange()
+        }
+        FullscreenMediaDetector.shared.$fullscreenStatus
+            .receive(on: DispatchQueue.main)
+            .sink { _ in ExtensionManager.shared.sneakPeekEligibilityDidChange() }
+            .store(in: &peekPolicySubscriptions)
+        Defaults.publisher(.hideNotchOption)
+            .receive(on: DispatchQueue.main)
+            .sink { _ in ExtensionManager.shared.sneakPeekEligibilityDidChange() }
+            .store(in: &peekPolicySubscriptions)
         migrateDisplayModeIfNeeded()
 
         NotificationCenter.default.addObserver(
@@ -336,6 +360,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncNotchHeightIfNeeded()
 
         windowManager.prepareInitialWindows()
+        // Initial publication must resolve against hosts that actually exist,
+        // rather than consuming it against the pre-window empty target set.
+        ExtensionManager.shared.sneakPeekEligibilityDidChange()
+        ExtensionManager.shared.start()
 
         displayModeTask = Task { @MainActor [weak self] in
             for await mode in Defaults.updates(.displayMode, initial: true) {
@@ -426,11 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func togglePopover(_ sender: Any?) {
-        if window?.isVisible == true {
-            window?.orderOut(nil)
-        } else {
-            window?.orderFrontRegardless()
-        }
+        windowManager.togglePopover(sender)
     }
 
     @objc func showMenu() {

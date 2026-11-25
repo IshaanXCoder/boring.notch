@@ -37,15 +37,32 @@ final class ExtensionManager: ObservableObject {
     private var retiredRuntimes: [ExtensionRuntime] = []
     private var activityRegistrations: [String: [String: NotchActivityRegistration]] = [:]
     private var activityValues: [String: [String: ExtensionActivityDescriptor]] = [:]
-    private enum Contribution: Hashable { case activities, tabs }
+    // Plain host inputs keep the runtime adapter independent of windows/hardware.
+    struct SneakPeekEligibility {
+        var hostedDisplays: Set<String> = []
+        var fullscreenSuppressedDisplays: Set<String> = []
+    }
+    var sneakPeekEligibility: () -> SneakPeekEligibility = { SneakPeekEligibility() }
+    private var currentPeekEligibility = SneakPeekEligibility()
+    private var restoringDesktop = false
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+    private let lowerStore = LowerSneakPeekStore.shared
+    private var peekOwners: [String: LowerSneakPeekOwner] = [:]
+    private var peekTargets: [String: Set<String>] = [:]
+    private enum Contribution: Hashable { case activities, tabs, sneakPeeks }
     private struct PendingContribution: Hashable {
         let providerID: String
+        let generation: ObjectIdentifier
         let kind: Contribution
     }
     private var pendingContributionUpdates = Set<PendingContribution>()
     private var disabledIDs: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: "disabledExtensions") ?? []) }
-        set { UserDefaults.standard.set(Array(newValue).sorted(), forKey: "disabledExtensions") }
+        get { Set(defaults.stringArray(forKey: "disabledExtensions") ?? []) }
+        set { defaults.set(Array(newValue).sorted(), forKey: "disabledExtensions") }
     }
     private var artworkDisabled = Set<String>()
     private var inactiveIDs = Set<String>()
@@ -80,6 +97,8 @@ final class ExtensionManager: ObservableObject {
                 forName: name, object: nil, queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    // Consume the latest unavailable snapshot before restoring eligibility.
+                    if let self, !self.peeksAvailable { self.reconcileAllSneakPeeks() }
                     switch event {
                     case "wake":
                         self?.awake = true
@@ -95,15 +114,22 @@ final class ExtensionManager: ObservableObject {
                         LiveActivityCenter.shared.updateSession(active: false)
                     default: break
                     }
+                    self?.sneakPeekEligibilityDidChange()
                     self?.publishSnapshot(force: true)
                     self?.send(event: event)
+                    if let self, !self.peeksAvailable { self.reconcileAllSneakPeeks() }
                 }
             })
         }
     }
 
-    func setScreenLocked(_ value: Bool) {
+    func setScreenLocked(_ value: Bool, restoreDesktop: () -> Void = {}) {
+        // Consume unavailable requests before flipping the gate. Publications
+        // from unlock callbacks belong to the restored desktop, not this cache.
+        if !peeksAvailable { reconcileAllSneakPeeks() }
         locked = value
+        restoringDesktop = !value
+        if value { sneakPeekEligibilityDidChange() }
         if value {
             LiveActivityCenter.shared.updateSession(locked: true)
             publishSnapshot(force: true)
@@ -112,9 +138,14 @@ final class ExtensionManager: ObservableObject {
             // Providers may capture their own visible region for an independent
             // exit animation. Keep the secure surface alive through this call.
             send(event: "unlock")
+            restoreDesktop()
             LiveActivityCenter.shared.updateSession(locked: false)
             publishSnapshot(force: true)
+            restoringDesktop = false
+            refreshSneakPeekEligibility()
+            reconcileAllSneakPeeks()
         }
+        if !peeksAvailable { reconcileAllSneakPeeks() }
     }
 
     private func send(event: String) {
@@ -124,16 +155,20 @@ final class ExtensionManager: ObservableObject {
     private func load(_ manifest: ExtensionManifest) throws {
         guard runtimes[manifest.id] == nil else { return }
         guard !restartIDs.contains(manifest.id) else { throw ExtensionError.restartRequired }
-        let runtime = try ExtensionRuntime(url: packageURL(manifest.id)) { context, command, value in
+        let runtime = try ExtensionRuntime(url: packageURL(manifest.id)) { [weak self] context, command, value in
             guard Thread.isMainThread, let context, let command else { return }
             let name = String(cString: command)
             MainActor.assumeIsolated {
-                let manager = ExtensionManager.shared
-                guard let runtime = manager.runtimes.values.first(where: { $0.ownsCommandContext(context) }),
+                guard let manager = self,
+                      let runtime = manager.runtimes.values.first(where: { $0.ownsCommandContext(context) }),
                       value.isFinite else { return }
                 let productID = runtime.manifest.id
                 if name == "activities.changed" {
                     manager.scheduleContributionUpdate(.activities, for: productID)
+                    return
+                }
+                if name == "sneakPeeks.changed" {
+                    manager.scheduleContributionUpdate(.sneakPeeks, for: productID)
                     return
                 }
                 if name == "tabs.changed" {
@@ -161,6 +196,9 @@ final class ExtensionManager: ObservableObject {
             }
         }
         runtimes[manifest.id] = runtime
+        if manifest.capabilities?.contains("sneakPeeks") == true {
+            peekOwners[manifest.id] = lowerStore.register(providerID: manifest.id)
+        }
         enabledIDs.insert(manifest.id)
         settingsControllers[manifest.id] = runtime.settingsController()
         publishSnapshot(force: true)
@@ -171,6 +209,7 @@ final class ExtensionManager: ObservableObject {
         runtime.send(event: locked ? "lock" : "unlock")
         scheduleContributionUpdate(.activities, for: manifest.id)
         scheduleContributionUpdate(.tabs, for: manifest.id)
+        scheduleContributionUpdate(.sneakPeeks, for: manifest.id)
     }
 
     private func publishSnapshot(force: Bool = false) {
@@ -339,17 +378,87 @@ final class ExtensionManager: ObservableObject {
     }
 
     private func scheduleContributionUpdate(_ kind: Contribution, for id: String) {
-        let contribution = PendingContribution(providerID: id, kind: kind)
+        guard let runtime = runtimes[id] else { return }
+        let contribution = PendingContribution(providerID: id, generation: ObjectIdentifier(runtime), kind: kind)
         guard pendingContributionUpdates.insert(contribution).inserted else { return }
         // Commands can originate during an ABI call. Reconcile after it returns
         // to avoid reentrant lifecycle mutation and to coalesce bursts of updates.
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, let current = self.runtimes[id],
+                  ObjectIdentifier(current) == contribution.generation else { return }
             self.pendingContributionUpdates.remove(contribution)
             switch kind {
             case .activities: self.reconcileActivities(for: id)
             case .tabs: self.reconcileTabs(for: id)
+            case .sneakPeeks: self.reconcileSneakPeek(for: id)
             }
+        }
+    }
+
+    private var peeksAvailable: Bool { !locked && awake && sessionActive }
+
+    func showSneakPeeksInFullscreen(for id: String) -> Bool {
+        defaults.bool(forKey: "extensionSneakPeeksInFullscreen.\(id)")
+    }
+
+    func setShowSneakPeeksInFullscreen(_ value: Bool, for id: String) {
+        // Consume under the old policy before enabling it; never replay a request.
+        reconcileSneakPeek(for: id)
+        objectWillChange.send()
+        defaults.set(value, forKey: "extensionSneakPeeksInFullscreen.\(id)")
+        sneakPeekEligibilityDidChange()
+    }
+
+    private func eligiblePeekDisplays(for id: String, in eligibility: SneakPeekEligibility) -> Set<String> {
+        guard peeksAvailable else { return [] }
+        return showSneakPeeksInFullscreen(for: id) ? eligibility.hostedDisplays :
+            eligibility.hostedDisplays.subtracting(eligibility.fullscreenSuppressedDisplays)
+    }
+
+    /// Policy changes only clear. They never republish an already consumed sequence.
+    func sneakPeekEligibilityDidChange() {
+        guard !restoringDesktop else { return }
+        // Drain before relaxing a gate, even if its deferred command has not run.
+        reconcileAllSneakPeeks()
+        refreshSneakPeekEligibility()
+    }
+
+    private func refreshSneakPeekEligibility() {
+        let eligibility = sneakPeekEligibility()
+        currentPeekEligibility = eligibility
+        for (id, targets) in peekTargets {
+            guard let owner = peekOwners[id] else { continue }
+            let eligible = eligiblePeekDisplays(for: id, in: eligibility)
+            for display in targets.subtracting(eligible) {
+                if lowerStore.publication(for: display)?.owner == owner {
+                    lowerStore.clear(displayID: display)
+                }
+            }
+            peekTargets[id] = targets.intersection(eligible)
+        }
+    }
+
+    private func reconcileAllSneakPeeks() {
+        for id in Array(peekOwners.keys) { reconcileSneakPeek(for: id) }
+    }
+
+    private func reconcileSneakPeek(for id: String) {
+        guard !restoringDesktop else { return }
+        guard let runtime = runtimes[id], let owner = peekOwners[id] else { return }
+        do {
+            let snapshot = try runtime.sneakPeekSnapshot()
+            let eligible = eligiblePeekDisplays(for: id, in: currentPeekEligibility)
+            let targets = snapshot.sneakPeek?.displays.map { Set($0).intersection(eligible) } ?? eligible
+            // Always consume, including when no target is eligible or media updates are opted out.
+            if lowerStore.publish(owner: owner, sequence: snapshot.sequence,
+                                  contentID: snapshot.sneakPeek?.id,
+                                  displays: Set(targets.map { Optional($0) })) {
+                peekTargets[id] = snapshot.sneakPeek == nil ? [] : targets
+            }
+        } catch {
+            lowerStore.clear(owner: owner)
+            peekTargets.removeValue(forKey: id)
+            message = "\(runtime.manifest.name) published an invalid sneak peek."
         }
     }
 
@@ -397,6 +506,8 @@ final class ExtensionManager: ObservableObject {
     }
 
     private func stopRuntime(_ id: String) {
+        if let owner = peekOwners.removeValue(forKey: id) { lowerStore.remove(owner) }
+        peekTargets.removeValue(forKey: id)
         clearActivities(for: id)
         ExtensionTabRegistry.shared.remove(providerID: id)
         pendingContributionUpdates = pendingContributionUpdates.filter { $0.providerID != id }

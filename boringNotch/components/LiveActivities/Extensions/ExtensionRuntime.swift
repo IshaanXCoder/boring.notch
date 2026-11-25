@@ -12,7 +12,11 @@ import AppKit
 
 private final class ExtensionCommandContext: NSObject {
     let id: String
-    init(id: String) { self.id = id }
+    let command: (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void
+    init(id: String, command: @escaping (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void) {
+        self.id = id
+        self.command = command
+    }
 }
 
 /// C ABI keeps extensions independent of the app's Swift module and compiler ABI.
@@ -58,7 +62,7 @@ final class ExtensionRuntime {
     private let tabView: TabView?
     private let tabViewV2: TabViewV2?
 
-    init(url: URL, command: Command) throws {
+    init(url: URL, command: @escaping (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void) throws {
         let (manifest, executable) = try ExtensionPackage.inspect(url)
         let publisher = try ExtensionPackage.verifySignature(at: url)
         guard ExtensionTrustStore.isApproved(publisher, for: manifest.id) else { throw ExtensionError.unapprovedPublisher }
@@ -74,7 +78,7 @@ final class ExtensionRuntime {
         // Do not dlclose Swift code: its metadata can outlive plugin instances in the runtime.
         self.handle = handle
         self.manifest = manifest
-        self.commandContext = ExtensionCommandContext(id: manifest.id)
+        self.commandContext = ExtensionCommandContext(id: manifest.id, command: command)
         func symbol<T>(_ name: String, _: T.Type) throws -> T {
             guard let address = dlsym(handle, name) else { throw ExtensionError.incompatibleBinary }
             return unsafeBitCast(address, to: T.self)
@@ -113,7 +117,11 @@ final class ExtensionRuntime {
             tabViewV2 = nil
         }
         Self.commandContexts.append(commandContext)
-        guard let instance = create(Unmanaged.passUnretained(commandContext).toOpaque(), command) else {
+        guard let instance = create(Unmanaged.passUnretained(commandContext).toOpaque(), { context, name, value in
+            guard Thread.isMainThread, let context else { return }
+            let owner = Unmanaged<ExtensionCommandContext>.fromOpaque(context).takeUnretainedValue()
+            owner.command(context, name, value)
+        }) else {
             throw ExtensionError.incompatibleBinary
         }
         self.instance = instance

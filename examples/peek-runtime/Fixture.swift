@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Harsh Vardhan Goswami (@theboringhumane).
 // Attribution applies to the extension platform contributions.
 
-// Stage3 ABI test fixture only; not a user-facing extension/demo.
+// Stage3 ABI / Stage4 manager test fixture; not a user-facing extension/demo.
 import AppKit
 import Combine
 
@@ -37,6 +37,8 @@ private final class Instance {
     let model = Model()
     var bytes: UnsafeMutablePointer<CChar>?
     var nullSnapshot = false
+    var context: UnsafeMutableRawPointer?
+    var command: Command?
 
     init() { set(#"{"sequence":0,"sneakPeek":null}"#) }
     func set(_ json: String) {
@@ -51,7 +53,15 @@ public typealias Command = @convention(c) (UnsafeMutableRawPointer?, UnsafePoint
 
 @_cdecl("bn_extension_create_v1")
 public func create(_ context: UnsafeMutableRawPointer?, _ command: Command) -> UnsafeMutableRawPointer? {
-    Unmanaged.passRetained(Instance()).toOpaque()
+    let instance = Instance()
+    instance.context = context
+    instance.command = command
+    #if MANAGER_FIXTURE
+    snapshotReads = 0
+    managerInstance = instance
+    instance.set(#"{"sequence":1,"sneakPeek":{"id":"initial"}}"#)
+    #endif
+    return Unmanaged.passRetained(instance).toOpaque()
 }
 
 @_cdecl("bn_extension_destroy_v1")
@@ -62,11 +72,25 @@ public func destroy(_ pointer: UnsafeMutableRawPointer) {
 }
 
 @_cdecl("bn_extension_update_v1")
-public func update(_ pointer: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ count: Int) {}
+public func update(_ pointer: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UInt8>, _ count: Int) {
+    #if MANAGER_FIXTURE
+    let instance = Unmanaged<Instance>.fromOpaque(pointer).takeUnretainedValue()
+    guard let json = try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: count)) as? [String: Any] else { return }
+    precondition(json["sneakPeekVersion"] == nil, "Stage4 must not advertise rendering support")
+    "presentation.active".withCString { instance.command?(instance.context, $0, 0) }
+    #endif
+}
 
 @_cdecl("bn_extension_event_v1")
 public func event(_ pointer: UnsafeMutableRawPointer, _ name: UnsafePointer<CChar>) {
     let instance = Unmanaged<Instance>.fromOpaque(pointer).takeUnretainedValue()
+    #if MANAGER_FIXTURE
+    if let publication = eventPublication, publication.event == String(cString: name) {
+        eventPublication = nil
+        publication.snapshot.withCString { publish($0) }
+        eventPublications += 1
+    }
+    #endif
     switch String(cString: name) {
     case "publish": instance.set(#"{"sequence":1,"sneakPeek":{"id":"peek"}}"#)
     case "withdraw": instance.set(#"{"sequence":1,"sneakPeek":null}"#)
@@ -85,10 +109,40 @@ public func event(_ pointer: UnsafeMutableRawPointer, _ name: UnsafePointer<CCha
 @_cdecl("bn_extension_settings_v1")
 public func settings(_ pointer: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { nil }
 
+#if MANAGER_FIXTURE
+private var snapshotReads: Int32 = 0
+private weak var managerInstance: Instance?
+private var eventPublication: (event: String, snapshot: String)?
+private var eventPublications: Int32 = 0
+
+@_cdecl("peek_fixture_publish_on_event")
+public func publishOnEvent(_ event: UnsafePointer<CChar>, _ snapshot: UnsafePointer<CChar>) {
+    eventPublication = (String(cString: event), String(cString: snapshot))
+}
+
+@_cdecl("peek_fixture_event_publications")
+public func publicationCount() -> Int32 { eventPublications }
+// Test-only driver: synchronous publication + command burst, no timers or media updates.
+@_cdecl("peek_fixture_publish")
+public func publish(_ json: UnsafePointer<CChar>) {
+    guard let instance = managerInstance else { return }
+    let snapshot = String(cString: json)
+    if snapshot == "null" { instance.nullSnapshot = true } else { instance.set(snapshot) }
+    for _ in 0..<3 {
+        "sneakPeeks.changed".withCString { instance.command?(instance.context, $0, 0) }
+    }
+}
+@_cdecl("peek_fixture_snapshot_reads")
+public func reads() -> Int32 { snapshotReads }
+#endif
+
 #if !MISSING_SNAPSHOT
 @_cdecl("bn_extension_sneak_peek_v1")
 public func snapshot(_ pointer: UnsafeMutableRawPointer) -> UnsafePointer<CChar>? {
     let instance = Unmanaged<Instance>.fromOpaque(pointer).takeUnretainedValue()
+    #if MANAGER_FIXTURE
+    snapshotReads += 1
+    #endif
     return instance.nullSnapshot ? nil : instance.bytes.map { UnsafePointer($0) }
 }
 #endif
