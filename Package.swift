@@ -34,7 +34,7 @@ let package = Package(
                       "MeetingLinkDetectorTests.swift", "NotchUIEventTests.swift", "NotificationPanelDetectionTests.swift",
                       "NowPlayingAvailabilityTests.swift", "OTPDetectorTests.swift", "PearWebSocketRequestTests.swift",
                       "PreferenceCompatibilityTests.swift"],
-            sources: ["LiveActivityServiceTests.swift", "LowerSneakPeekStoreTests.swift",
+            sources: ["LiveActivityServiceTests.swift", "LowerSneakPeekStoreTests.swift", "BuiltinLowerSneakPeekAdapterTests.swift",
                       "NotchActivityLayoutTests.swift", "ExtensionArchiveTests.swift",
                       "ExtensionPackageTests.swift", "ExtensionActivityDescriptorTests.swift", "LiveActivityCenterTests.swift",
                       "ExtensionCatalogTests.swift", "ExtensionStoreTransferTests.swift", "LockedLiveActivityViewTests.swift",

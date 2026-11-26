@@ -226,7 +226,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return ExtensionManager.SneakPeekEligibility(
                 hostedDisplays: hosted, fullscreenSuppressedDisplays: suppressed)
         }
-        windowManager.onDesktopTargetsChanged = {
+        windowManager.onDesktopTargetsChanged = { [weak self] in
+            BoringViewCoordinator.shared.updatePeekDisplays(self?.windowManager.hostedDesktopDisplayIDs ?? [])
             ExtensionManager.shared.sneakPeekEligibilityDidChange()
         }
         FullscreenMediaDetector.shared.$fullscreenStatus

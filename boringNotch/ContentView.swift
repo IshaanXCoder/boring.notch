@@ -26,6 +26,7 @@ struct ContentView: View {
     @ObservedObject var volumeManager = VolumeManager.shared
     @ObservedObject var notificationManager = SystemNotificationManager.shared
     @ObservedObject private var activityCenter = LiveActivityCenter.shared
+    @ObservedObject private var lowerStore = LowerSneakPeekStore.shared
     @ObservedObject private var extensionTabs = ExtensionTabRegistry.shared
     @ObservedObject private var shelfState = ShelfStateViewModel.shared
     @Default(.compactMode) private var compactMode
@@ -171,6 +172,11 @@ struct ContentView: View {
 
     private var usesFloatingTabs: Bool { compactMode || floatingTabsInStandardMode }
 
+    private var showsBuiltinLower: Bool {
+        coordinator.showsBuiltinLower(on: vm.screenUUID) && vm.notchState == .closed
+            && (coordinator.sneakPeekState(for: vm.screenUUID).type != .music || !vm.hideOnClosed)
+    }
+
     private enum ClosedNotchContent: Equatable {
         case hello
         case nowPlayingFallback
@@ -183,7 +189,7 @@ struct ContentView: View {
         if coordinator.helloAnimationRunning { return .hello }
         if nowPlayingFallbackNoticeActive { return .nowPlayingFallback }
         if let selected = activitySnapshot.selectedID { return .activity(selected) }
-        if coordinator.shouldShowSneakPeek(on: vm.screenUUID) {
+        if showsBuiltinLower {
             return .osd(coordinator.sneakPeekState(for: vm.screenUUID).type)
         }
         return .idle
@@ -347,6 +353,7 @@ struct ContentView: View {
             // a competing hover-exit timer.
             .contentShape(Rectangle())
             .onHover(perform: handleHover)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: lowerStore.revision)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: coordinator.currentView)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: showsFloatingTabs)
         }
@@ -432,7 +439,7 @@ struct ContentView: View {
                            Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: displayClosedNotchHeight)
                        }
 
-                        if coordinator.shouldShowSneakPeek(on: vm.screenUUID) {
+                        if showsBuiltinLower {
                            if (coordinator.sneakPeekState(for: vm.screenUUID).type != .music) && (coordinator.sneakPeekState(for: vm.screenUUID).type != .battery) && !Defaults[.inlineOSD] && vm.notchState == .closed {
                               SystemEventIndicatorModifier(
                                   eventType: coordinator.binding(for: vm.screenUUID).type,
@@ -470,7 +477,7 @@ struct ContentView: View {
                        }
                         }
                       }
-                      .conditionalModifier((coordinator.shouldShowSneakPeek(on: vm.screenUUID) && (coordinator.sneakPeekState(for: vm.screenUUID).type == .music) && vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard) || (coordinator.shouldShowSneakPeek(on: vm.screenUUID) && (coordinator.sneakPeekState(for: vm.screenUUID).type != .music) && (vm.notchState == .closed))) { view in
+                      .conditionalModifier(showsBuiltinLower) { view in
                           view
                               .fixedSize()
                       }
@@ -692,7 +699,7 @@ extension ContentView {
 
             guard vm.notchState == .closed,
                   !shouldDisplayNowPlayingFallbackNotice,
-                  !coordinator.shouldShowSneakPeek(on: vm.screenUUID),
+                  !coordinator.blocksHoverForPeek(on: vm.screenUUID),
                   Defaults[.openNotchOnHover] else { return }
 
             hoverTask = Task {
@@ -703,7 +710,7 @@ extension ContentView {
                     guard self.vm.notchState == .closed,
                           self.isHovering,
                           !self.shouldDisplayNowPlayingFallbackNotice,
-                          !self.coordinator.shouldShowSneakPeek(on: self.vm.screenUUID) else { return }
+                          !self.coordinator.blocksHoverForPeek(on: self.vm.screenUUID) else { return }
 
                     self.doOpen()
                 }

@@ -13,16 +13,6 @@ import Combine
 import Defaults
 import SwiftUI
 
-enum SneakContentType {
-    case brightness
-    case volume
-    case backlight
-    case music
-    case mic
-    case battery
-    case download
-}
-
 struct SneakPeekState {
     var show: Bool = false
     var type: SneakContentType = .music
@@ -106,6 +96,46 @@ final class BoringViewCoordinator: ObservableObject {
     private var uiEventCancellable: AnyCancellable?
     private var extensionTabsCancellable: AnyCancellable?
     private var compactModeCancellable: AnyCancellable?
+    private var lowerSubscriptions: Set<AnyCancellable> = []
+    private let builtinLower = BuiltinLowerSneakPeekAdapter(store: .shared)
+
+    private var lowerPolicy: BuiltinLowerSneakPeekPolicy {
+        .init(standardMusic: Defaults[.sneakPeekStyles] == .standard,
+              inlineOSD: Defaults[.inlineOSD],
+              osdEnabled: Defaults[.osdReplacement])
+    }
+
+    private var hostedPeekDisplays: Set<String>?
+
+    func updatePeekDisplays(_ displays: Set<String>) {
+        hostedPeekDisplays = displays
+        retainPeekDisplays(displays)
+    }
+
+    private func retainPeekDisplays(_ displays: Set<String>) {
+        builtinLower.removeDisplays(except: displays)
+        for display in Array(sneakPeekStates.keys) where !displays.contains(display) {
+            sneakPeekTasks.removeValue(forKey: display)?.cancel()
+            sneakPeekStates.removeValue(forKey: display)
+        }
+    }
+
+    func showsBuiltinLower(on displayID: String?) -> Bool {
+        guard let displayID else { return false }
+        return builtinLower.isCurrent(on: displayID)
+    }
+
+    func blocksHoverForPeek(on displayID: String?) -> Bool {
+        if LowerSneakPeekStore.shared.publication(for: displayID) != nil { return true }
+        let state = sneakPeekState(for: displayID)
+        return state.show && ((state.type == .music && Defaults[.sneakPeekStyles] == .inline)
+            || (state.type != .music && state.type != .battery && Defaults[.inlineOSD]))
+    }
+
+    func consumeLowerOnClose(on displayID: String?, wasOpen: Bool) {
+        guard let displayID else { return }
+        builtinLower.consumeClose(on: displayID, wasOpen: wasOpen)
+    }
 
     private func supportedSelection(
         _ selection: NotchViews,
@@ -161,6 +191,32 @@ final class BoringViewCoordinator: ObservableObject {
                 self?.reconcileTabSelection(presentation: change.newValue ? .compact : .regular)
             }
         }
+        // Capture each transition, not a later Defaults reread: even a quick
+        // disable/re-enable must consume the old lower presentation.
+        let lowerPreferences: [(WritableKeyPath<BuiltinLowerSneakPeekPolicy, Bool>, AnyPublisher<Bool, Never>)] = [
+            (\.inlineOSD, Defaults.publisher(.inlineOSD).map(\.newValue).eraseToAnyPublisher()),
+            (\.standardMusic, Defaults.publisher(.sneakPeekStyles).map { $0.newValue == .standard }.eraseToAnyPublisher()),
+            (\.osdEnabled, Defaults.publisher(.osdReplacement).map(\.newValue).eraseToAnyPublisher())
+        ]
+        for (keyPath, publisher) in lowerPreferences {
+            publisher.sink { [weak self] value in
+                Task { @MainActor in
+                    guard let self else { return }
+                    var policy = self.lowerPolicy
+                    policy[keyPath: keyPath] = value
+                    self.builtinLower.reconcile(policy: policy)
+                }
+            }.store(in: &lowerSubscriptions)
+        }
+        LiveActivityCenter.shared.$session.sink { [weak self] session in
+            guard session.isLocked || !session.isAwake || !session.isSessionActive else { return }
+            self?.retainPeekDisplays([])
+        }.store(in: &lowerSubscriptions)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.retainPeekDisplays(Set(NSScreen.screens.compactMap(\.displayUUID)))
+            }.store(in: &lowerSubscriptions)
         // Observe changes to accessibility authorization and react accordingly
         accessibilityObserver = NotificationCenter.default.addObserver(
             forName: Notification.Name.accessibilityAuthorizationChanged,
@@ -277,7 +333,7 @@ final class BoringViewCoordinator: ObservableObject {
         status: Bool, type: SneakContentType, duration: TimeInterval = 1.5, value: CGFloat = 0,
         icon: String = "", accent: Color? = nil, targetScreenUUID: String? = nil
     ) {
-        if type != .music {
+        if status && type != .music {
             // close()
             if !Defaults[.osdReplacement] {
                 return
@@ -288,11 +344,14 @@ final class BoringViewCoordinator: ObservableObject {
             // Helper to update state for a specific UUID
             @MainActor
             func updateState(for uuid: String) {
+                let session = LiveActivityCenter.shared.session
+                let available = !session.isLocked && session.isAwake && session.isSessionActive
+                    && self.hostedPeekDisplays?.contains(uuid) != false
                 // If we don't have a state for this screen yet, initialize it
                 var state = self.sneakPeekStates[uuid] ?? SneakPeekState(targetScreenUUID: uuid)
 
                 withAnimation(.smooth) {
-                    state.show = status
+                    state.show = status && available
                     state.type = type
                     state.value = value
                     state.icon = icon
@@ -301,9 +360,11 @@ final class BoringViewCoordinator: ObservableObject {
                     self.sneakPeekStates[uuid] = state
                 }
 
-                if status {
-                    self.scheduleSneakPeekHide(for: uuid, duration: duration)
+                if status && available {
+                    let request = self.builtinLower.begin(on: uuid, type: type, policy: self.lowerPolicy)
+                    self.scheduleSneakPeekHide(for: uuid, duration: duration, request: request)
                 } else {
+                    self.builtinLower.hide(on: uuid)
                     self.sneakPeekTasks[uuid]?.cancel()
                     self.sneakPeekTasks[uuid] = nil
                 }
@@ -403,23 +464,22 @@ final class BoringViewCoordinator: ObservableObject {
         )
     }
 
-    private func scheduleSneakPeekHide(for screenUUID: String, duration: TimeInterval) {
+    private func scheduleSneakPeekHide(for screenUUID: String, duration: TimeInterval,
+                                       request: BuiltinLowerSneakPeekAdapter.Request) {
         sneakPeekTasks[screenUUID]?.cancel()
 
         sneakPeekTasks[screenUUID] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(duration))
-            guard let self = self, !Task.isCancelled else { return }
+            guard let self = self, !Task.isCancelled,
+                  self.builtinLower.end(request) else { return }
 
-            await MainActor.run {
-                withAnimation {
-                    // We only want to hide it, not reset everything instantly which might cause glitches
-                    if var state = self.sneakPeekStates[screenUUID] {
-                         state.show = false
-                         // Optional: reset type to something default if needed, but keeping last state is often fine until next show
-                         // keeping original logic:
-                         state.type = .music
-                         self.sneakPeekStates[screenUUID] = state
-                    }
+            // No suspension between validating the request and expiring raw
+            // state: a newer request must not be reset by this deadline.
+            withAnimation {
+                if var state = self.sneakPeekStates[screenUUID] {
+                    state.show = false
+                    state.type = .music
+                    self.sneakPeekStates[screenUUID] = state
                 }
             }
         }
