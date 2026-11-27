@@ -295,12 +295,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if Defaults[.sneakPeekStyles] == .inline {
                 let newStatus = !self.coordinator.expandingView.show
                 self.coordinator.toggleExpandingView(status: newStatus, type: .music)
-                KeyboardShortcuts.onKeyUp(for: .toggleSneakPeek) {
-                    self.coordinator.toggleSneakPeek(
-                        status: !self.coordinator.isAnySneakPeekShowing,
-                        type: .music
-                    )
-                }
             } else {
                 self.coordinator.toggleSneakPeek(
                     status: !self.coordinator.isAnySneakPeekShowing,
@@ -308,6 +302,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     duration: 3.0
                 )
             }
+        }
+
+        KeyboardShortcuts.onKeyUp(for: .toggleSneakPeek) { [weak self] in
+            guard let self, Defaults[.sneakPeekStyles] == .inline else { return }
+            self.coordinator.toggleSneakPeek(
+                status: !self.coordinator.isAnySneakPeekShowing,
+                type: .music
+            )
         }
 
         KeyboardShortcuts.onKeyDown(for: .toggleNotchOpen) { [weak self] in

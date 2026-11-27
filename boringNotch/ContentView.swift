@@ -36,6 +36,7 @@ struct ContentView: View {
     @State private var activityWidth: CGFloat = 0
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
+    @State private var hoverRegion = NotchHoverRegion()
     @State private var anyDropDebounceTask: Task<Void, Never>?
 
     @State private var gestureProgress: CGFloat = .zero
@@ -352,7 +353,9 @@ struct ContentView: View {
             // their transparent gap. Moving down to switch tabs never starts
             // a competing hover-exit timer.
             .contentShape(Rectangle())
-            .onHover(perform: handleHover)
+            .background {
+                NotchHoverRegionView(region: hoverRegion, onChange: handleHover)
+            }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: lowerStore.revision)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: coordinator.currentView)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: showsFloatingTabs)
@@ -467,7 +470,7 @@ struct ContentView: View {
                                    HStack(alignment: .center) {
                                        Image(systemName: "music.note")
                                        GeometryReader { geo in
-                                           MarqueeText(musicManager.songTitle + " - " + musicManager.artistName, color: Defaults[.playerColorTinting] ? Color(nsColor: musicManager.avgColor).ensureMinimumBrightness(factor: 0.6) : .gray, delayDuration: 1.0, frameWidth: geo.size.width)
+                                           MarqueeText(LowerMusicLabel.format(title: musicManager.songTitle, artist: musicManager.artistName), color: Defaults[.playerColorTinting] ? Color(nsColor: musicManager.avgColor).ensureMinimumBrightness(factor: 0.6) : .gray, delayDuration: 1.0, frameWidth: geo.size.width)
                                        }
                                    }
                                    .foregroundStyle(.gray)
@@ -477,10 +480,11 @@ struct ContentView: View {
                        }
                         }
                       }
-                      .conditionalModifier(showsBuiltinLower) { view in
-                          view
-                              .fixedSize()
-                      }
+                      // Not `conditionalModifier`: its if/else swaps view
+                      // identity, which rebuilds the closed live activity
+                      // (and resets its measured widths) whenever a lower
+                      // peek starts or ends.
+                      .fixedSize(horizontal: showsBuiltinLower, vertical: showsBuiltinLower)
                       .zIndex(1)
             if vm.notchState == .open {
                 VStack {
@@ -656,6 +660,7 @@ extension ContentView {
     /// still owns the pointer.
     private func scheduleCloseIfNotHovering(overNotch notchViewModel: BoringViewModel) {
         guard notchViewModel.notchState == .open,
+              !hoverRegion.containsPointer,
               !isHovering,
               !notchViewModel.isPopoverActive,
               extensionTabInput?.keepsNotchOpen != true else { return }
@@ -664,6 +669,10 @@ extension ContentView {
             try? await Task.sleep(for: .milliseconds(hoverExitDelayMilliseconds))
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard !self.hoverRegion.containsPointer else {
+                    self.handleHover(true)
+                    return
+                }
                 if self.vm.notchState == .open,
                    !self.isHovering,
                    !self.vm.isPopoverActive,
@@ -677,6 +686,9 @@ extension ContentView {
 
     private func handleHover(_ hovering: Bool) {
         if coordinator.firstLaunch { return }
+        // A layout-generated exit must never cancel a pending open or start a
+        // close while the pointer is still in the actual content region.
+        if !hovering && hoverRegion.containsPointer { return }
         hoverTask?.cancel()
 
         if hovering {
@@ -707,6 +719,10 @@ extension ContentView {
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
+                    guard self.hoverRegion.containsPointer else {
+                        self.handleHover(false)
+                        return
+                    }
                     guard self.vm.notchState == .closed,
                           self.isHovering,
                           !self.shouldDisplayNowPlayingFallbackNotice,
@@ -721,6 +737,10 @@ extension ContentView {
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
+                    guard !self.hoverRegion.containsPointer else {
+                        self.handleHover(true)
+                        return
+                    }
                     withAnimation(animationSpring) {
                         self.isHovering = false
                     }

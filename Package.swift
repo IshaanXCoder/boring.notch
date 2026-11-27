@@ -35,6 +35,7 @@ let package = Package(
                       "NowPlayingAvailabilityTests.swift", "OTPDetectorTests.swift", "PearWebSocketRequestTests.swift",
                       "PreferenceCompatibilityTests.swift"],
             sources: ["LiveActivityServiceTests.swift", "LowerSneakPeekStoreTests.swift", "BuiltinLowerSneakPeekAdapterTests.swift",
+                      "NotchHoverRegionTests.swift", "LowerMusicLabelTests.swift",
                       "NotchActivityLayoutTests.swift", "ExtensionArchiveTests.swift",
                       "ExtensionPackageTests.swift", "ExtensionActivityDescriptorTests.swift", "LiveActivityCenterTests.swift",
                       "ExtensionCatalogTests.swift", "ExtensionStoreTransferTests.swift", "LockedLiveActivityViewTests.swift",

@@ -21,7 +21,11 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
     private let trailing: Trailing
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var idealWidths = ActivitySideWidths()
+    /// Seeded from the last measurement for this activity so a freshly
+    /// inserted host (every close, or any identity change above it) lays out
+    /// at its real width on the first frame instead of collapsing to zero and
+    /// animating back open.
+    @State private var idealWidths: ActivitySideWidths
 
     init(
         contentID: AnyHashable,
@@ -41,6 +45,9 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         self.onWidthChange = onWidthChange
         self.leading = leading()
         self.trailing = trailing()
+        _idealWidths = State(
+            initialValue: ActivitySideWidthCache.widths(for: contentID, height: height) ?? ActivitySideWidths()
+        )
     }
 
     private var metrics: NotchActivityLayoutMetrics {
@@ -81,7 +88,17 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
                   let trailing = measurements[ActivityRegionKey(id: contentID, side: .trailing)]
             else { return }
             let next = ActivitySideWidths(leading: leading, trailing: trailing)
-            if next != idealWidths { idealWidths = next }
+            ActivitySideWidthCache.store(next, for: contentID, height: height)
+            guard next != idealWidths else { return }
+            if idealWidths == ActivitySideWidths() {
+                // First measurement with no cached seed: snap rather than
+                // grow from zero, which reads as a flicker.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { idealWidths = next }
+            } else {
+                idealWidths = next
+            }
         }
         .onPreferenceChange(ActivityHostWidthKey.self, perform: onWidthChange)
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: metrics.sideWidth)
@@ -128,6 +145,26 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
 private struct ActivitySideWidths: Equatable {
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
+}
+
+/// Last measured side widths per activity and height. Hosts are torn down on
+/// every open/close, so `@State` alone cannot carry the measurement across.
+@MainActor
+private enum ActivitySideWidthCache {
+    private struct Key: Hashable {
+        let id: AnyHashable
+        let height: CGFloat
+    }
+
+    private static var storage: [Key: ActivitySideWidths] = [:]
+
+    static func widths(for id: AnyHashable, height: CGFloat) -> ActivitySideWidths? {
+        storage[Key(id: id, height: height)]
+    }
+
+    static func store(_ widths: ActivitySideWidths, for id: AnyHashable, height: CGFloat) {
+        storage[Key(id: id, height: height)] = widths
+    }
 }
 
 private enum ActivitySide: Hashable {
