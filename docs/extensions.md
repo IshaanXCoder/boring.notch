@@ -119,7 +119,7 @@ The host handles camera clearance, width animation, display eligibility, selecti
 
 ## Independent lower sneak peeks
 
-**Implemented through Stage6.** The host advertises `sneakPeekVersion:1`, reconciles publications into `LowerSneakPeekStore.shared`, and mounts bounded native lower content. Built-in music/OSD use the same lower ownership lane, retaining their controls and timers. `bash examples/peek-runtime/smoke.sh` exercises the real runtime, exact-publication manager authorization and native clipping and direct button/slider action dispatch (not pointer input) with isolated preferences and simulated display eligibility. Package tests cover offscreen sizing, identity, cleanup and spatial input exclusion, including continuous lower-to-upper drag targeting. Stage7's user-facing demo, real pointer input and physical-display/manual validation remain separate work.
+**Implemented through Stage7's example and automated checks; physical UI validation remains pending.** The host advertises `sneakPeekVersion:1`, reconciles publications into `LowerSneakPeekStore.shared`, and mounts bounded native lower content. Built-in music/OSD use the same lower ownership lane, retaining their controls and timers. `bash examples/peek-runtime/smoke.sh` exercises the real runtime, exact-publication manager authorization and native clipping and direct button/slider action dispatch (not pointer input) with isolated preferences and simulated display eligibility. Package tests cover offscreen sizing, identity, cleanup and spatial input exclusion, including continuous lower-to-upper drag targeting. The [standalone Focus Timer](../examples/live-activity-extension/README.md#try-the-independent-lower-peek-no-25-minute-wait) now demonstrates publication, live model updates, replacement and explicit extension-timed withdrawal using its existing controls. **End** immediately publishes “Focus finished” with no upper Focus activity. Its README includes build/install commands and the outstanding physical-display/manual checklist; no physical UI validation is claimed.
 
 Stage4 host policy inputs are actual hosted desktop display UUIDs (visible, nonzero-alpha ordinary windows in the current display mode), not all `NSScreen` displays. Cleanup/recreation/reposition notifications read final hosts on the next main-queue turn, avoiding false departures during incidental window replacement. Stage4 itself adds no `close()` or notch-state withdrawal hook. Fullscreen suppression matches the effective closed-notch gate used by `BoringViewModel`: detection enabled (`hideNotchOption != never`) and the detector's per-display status, including its now-playing-only filtering. Stage5 now shares lower ownership with built-ins, gates their lower rendering and hover behavior against the current slot, and consumes a display's presentation on genuine open-to-closed transitions (not incidental closes). Raw built-in inline/header state and built-in timers remain independent. Stage6 mounts native views only after checking the exact accepted owner, runtime generation, sequence, local ID and complete live snapshot (including targets); pending higher-sequence or retargeted snapshots cannot bypass deferred reconciliation.
 
@@ -159,6 +159,17 @@ Each runtime publishes at most one peek, optionally targeting multiple displays.
 There is **no host-default duration, automatic expiry, or extension-peek enable toggle**. The extension owns publication and timing, including scheduling its own withdrawal. Playback-specific sneak-peek preferences remain music-only; existing OSD preferences remain unchanged. The host provides one active lower slot per display, shared with built-ins. Last accepted publication wins with no priority field, queue, cycling or restoration. Withdrawing A cannot remove B after B replaced A. Withdrawing B leaves the slot empty, not A.
 
 Disable/uninstall/runtime teardown clears only the runtime's owned slots before destruction. Built-in peeks retain their existing timed behavior, but stale timers cannot dismiss newer extension content. The upper activity selector retains its independent priorities and fallback behavior.
+
+The Focus Timer example returns sequence zero/null on create and waits for support
+advertisement and a control action before publishing. Start/Pause/Resume/End use a
+stable `focus-summary` ID and a higher sequence each time. Its native row observes
+the shared timer model without changing membership/sequence on each tick. Each
+publication cancels/replaces an extension-owned eight-second task; firing that task
+withdraws at the current sequence. Destroy cancels the task and ticker and detaches
+host callbacks. The standalone smoke drives the scheduled withdrawal action with a
+deterministic manual-clock fixture seam, not elapsed-time sleeps/polling. A burst
+of control actions may coalesce to only the final snapshot. Neither timer firing,
+re-enabling the extension, nor eligibility returning restores an older publication.
 
 ### Native content and presentation
 

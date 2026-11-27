@@ -138,6 +138,7 @@ Browse the reviewed **Store** in **Settings → Extensions**, or install an inde
 Developers can start with the [standalone Focus Timer example](examples/live-activity-extension),
 read the [packaging and C ABI guide](docs/extensions.md), publish through the [Store catalog](docs/extension-store.md), and use the
 [activity host contract](docs/live-activities.md) to publish leading and trailing native views.
+The Focus Timer also demonstrates an [independent lower sneak peek](examples/live-activity-extension/README.md#try-the-independent-lower-peek-no-25-minute-wait): use its existing **End** control to show “Focus finished” without waiting 25 minutes, even after its upper activity ends. The extension explicitly withdraws the row after eight seconds; the host adds no default expiry or automatic restoration. Build/install steps and the pending physical-UI checklist are included in the example.
 
 The focused host and installer tests run with `swift test --jobs 4`; the app still builds with Xcode.
 
