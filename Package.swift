@@ -20,7 +20,7 @@ let package = Package(
                       "Extensions/ExtensionActivity.swift", "Extensions/ExtensionActivityDescriptor.swift",
                       "Extensions/ExtensionArchive.swift", "Extensions/ExtensionInstallation.swift",
                       "Extensions/ExtensionPackage.swift", "Extensions/ExtensionRuntime.swift",
-                      "Extensions/ExtensionSneakPeekDescriptor.swift",
+                      "Extensions/ExtensionSneakPeekDescriptor.swift", "Extensions/ExtensionSneakPeek.swift",
                       "Extensions/ExtensionTabDescriptor.swift", "Extensions/ExtensionTabRegistry.swift",
                       "Extensions/ExtensionTab.swift",
                       "Extensions/ExtensionCatalog.swift", "Extensions/ExtensionStore.swift",
@@ -41,7 +41,7 @@ let package = Package(
                       "ExtensionCatalogTests.swift", "ExtensionStoreTransferTests.swift", "LockedLiveActivityViewTests.swift",
                       "ExtensionTabDescriptorTests.swift", "ExtensionTabRegistryTests.swift", "ExtensionTabScaleTests.swift",
                       "ExtensionTabInteractionTests.swift", "ExtensionSneakPeekDescriptorTests.swift",
-                      "NotchWorkspaceLayoutTests.swift"]
+                      "NotchWorkspaceLayoutTests.swift", "ExtensionSneakPeekHostTests.swift"]
         )
     ]
 )

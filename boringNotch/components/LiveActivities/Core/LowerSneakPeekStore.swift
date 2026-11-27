@@ -14,7 +14,7 @@ struct LowerSneakPeekOwner: Hashable, Sendable {
 
 /// A token suitable for matching a delayed built-in timer or host dismissal.
 /// Content IDs may be reused; only owner + sequence identify a publication.
-struct LowerSneakPeekPublication: Equatable, Sendable {
+struct LowerSneakPeekPublication: Hashable, Sendable {
     let owner: LowerSneakPeekOwner
     let sequence: UInt64
     let contentID: String

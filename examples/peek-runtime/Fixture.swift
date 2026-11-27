@@ -19,11 +19,28 @@ private final class Controller: NSViewController {
         super.init(nibName: nil, bundle: nil)
         let label = NSTextField(labelWithString: model.text)
         label.identifier = NSUserInterfaceItemIdentifier(context.displayID ?? "null")
+        #if MANAGER_FIXTURE
+        let root = NSView(frame: .zero)
+        root.identifier = label.identifier
+        let button = NSButton(title: "Run", target: self, action: #selector(clicked))
+        button.frame = CGRect(x: 0, y: 0, width: 45, height: 15)
+        let slider = NSSlider(value: 0.2, minValue: 0, maxValue: 1, target: self, action: #selector(slid(_:)))
+        slider.frame = CGRect(x: 50, y: 0, width: 80, height: 15)
+        root.addSubview(button)
+        root.addSubview(slider)
+        root.addSubview(label)
+        label.isHidden = true
+        view = root
+        preferredContentSize = CGSize(width: 2000, height: 2000)
+        #else
         view = label
         preferredContentSize = CGSize(width: context.contentSize.width, height: context.contentSize.height)
+        #endif
         subscription = model.$text.sink { [weak label] in label?.stringValue = $0 }
     }
 
+    @objc func clicked() { model.text = "clicked" }
+    @objc func slid(_ slider: NSSlider) { model.text = "slider-\(slider.doubleValue)" }
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 }
 
@@ -76,7 +93,7 @@ public func update(_ pointer: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UI
     #if MANAGER_FIXTURE
     let instance = Unmanaged<Instance>.fromOpaque(pointer).takeUnretainedValue()
     guard let json = try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: count)) as? [String: Any] else { return }
-    precondition(json["sneakPeekVersion"] == nil, "Stage4 must not advertise rendering support")
+    precondition(json["sneakPeekVersion"] as? Int == 1, "Stage6 advertises native rendering support")
     "presentation.active".withCString { instance.command?(instance.context, $0, 0) }
     #endif
 }

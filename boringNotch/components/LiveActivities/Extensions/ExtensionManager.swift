@@ -53,6 +53,30 @@ final class ExtensionManager: ObservableObject {
     private let lowerStore = LowerSneakPeekStore.shared
     private var peekOwners: [String: LowerSneakPeekOwner] = [:]
     private var peekTargets: [String: Set<String>] = [:]
+    private var acceptedPeeks: [String: ExtensionSneakPeekSnapshot] = [:]
+
+    func sneakPeekMount(publication: LowerSneakPeekPublication,
+                        context: ExtensionSneakPeekLayoutContext) -> ExtensionSneakPeekMountID? {
+        let id = publication.owner.providerID
+        guard context.isValid, let display = context.displayID,
+              lowerStore.publication(for: display) == publication,
+              peekOwners[id] == publication.owner, let runtime = runtimes[id],
+              peekTargets[id]?.contains(display) == true,
+              eligiblePeekDisplays(for: id, in: currentPeekEligibility).contains(display) else { return nil }
+        return ExtensionSneakPeekMountID(publication: publication, runtime: ObjectIdentifier(runtime), context: context)
+    }
+
+    /// Read-only authorization; never reconciles the registry from a view body.
+    func sneakPeekController(for mount: ExtensionSneakPeekMountID) -> NSViewController? {
+        let publication = mount.publication
+        let id = publication.owner.providerID
+        guard sneakPeekMount(publication: publication, context: mount.context) == mount,
+              let runtime = runtimes[id], let accepted = acceptedPeeks[id],
+              accepted.sequence == publication.sequence,
+              accepted.sneakPeek?.id == publication.contentID,
+              let fresh = try? runtime.sneakPeekSnapshot(), fresh == accepted else { return nil }
+        return runtime.sneakPeekController(id: publication.contentID, context: mount.context, expected: accepted)
+    }
     private enum Contribution: Hashable { case activities, tabs, sneakPeeks }
     private struct PendingContribution: Hashable {
         let providerID: String
@@ -254,6 +278,7 @@ final class ExtensionManager: ObservableObject {
                 locked: locked, awake: awake, sessionActive: sessionActive, requested: !inactiveIDs.contains(id))
             extensionSnapshot["presentationAllowed"] = presentationAllowed
             extensionSnapshot["activitySurfaces"] = LiveActivitySurface.allCases.map(\.rawValue)
+            extensionSnapshot["sneakPeekVersion"] = 1
             if artworkDisabled.contains(id) || !presentationAllowed {
                 extensionSnapshot["artwork"] = ""
             }
@@ -454,10 +479,12 @@ final class ExtensionManager: ObservableObject {
                                   contentID: snapshot.sneakPeek?.id,
                                   displays: Set(targets.map { Optional($0) })) {
                 peekTargets[id] = snapshot.sneakPeek == nil ? [] : targets
+                acceptedPeeks[id] = snapshot
             }
         } catch {
             lowerStore.clear(owner: owner)
             peekTargets.removeValue(forKey: id)
+            acceptedPeeks.removeValue(forKey: id)
             message = "\(runtime.manifest.name) published an invalid sneak peek."
         }
     }
@@ -508,6 +535,7 @@ final class ExtensionManager: ObservableObject {
     private func stopRuntime(_ id: String) {
         if let owner = peekOwners.removeValue(forKey: id) { lowerStore.remove(owner) }
         peekTargets.removeValue(forKey: id)
+        acceptedPeeks.removeValue(forKey: id)
         clearActivities(for: id)
         ExtensionTabRegistry.shared.remove(providerID: id)
         pendingContributionUpdates = pendingContributionUpdates.filter { $0.providerID != id }

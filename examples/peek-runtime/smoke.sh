@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Harsh Vardhan Goswami (@theboringhumane).
 # Attribution applies to the extension platform contributions.
 
-# Stage3 ABI and Stage4 manager regressions. No host rendering integration.
+# ABI, manager authorization and bounded native host regressions.
 set -euo pipefail
 cd "$(dirname "$0")"
 root="$(cd ../.. && pwd)"

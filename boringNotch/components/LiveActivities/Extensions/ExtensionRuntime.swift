@@ -163,9 +163,11 @@ final class ExtensionRuntime {
         return snapshot
     }
 
-    func sneakPeekController(id: String, context: ExtensionSneakPeekLayoutContext) -> NSViewController? {
+    func sneakPeekController(id: String, context: ExtensionSneakPeekLayoutContext,
+                             expected: ExtensionSneakPeekSnapshot? = nil) -> NSViewController? {
         guard let instance, let sneakPeekView, context.isValid,
-              let descriptor = try? sneakPeekSnapshot().sneakPeek, descriptor.id == id,
+              let snapshot = try? sneakPeekSnapshot(), snapshot.sneakPeek?.id == id,
+              expected.map({ $0 == snapshot }) ?? true,
               let data = try? JSONEncoder().encode(context),
               let json = String(data: data, encoding: .utf8) else { return nil }
         let pointer = id.withCString { peekID in

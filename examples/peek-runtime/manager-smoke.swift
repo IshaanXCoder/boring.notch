@@ -210,6 +210,44 @@ struct ManagerSmoke {
             try require(store.publication(for: "one") == accepted, "\(on) publication accepted only once")
         }
 
+        // Stage6: the real manager/runtime resolver must reject changes before
+        // their queued reconciliation, including same-ID higher sequence/targets.
+        request("a", 90)
+        await drain()
+        let layout = ExtensionSneakPeekLayoutContext(displayID: "one", contentSize: CGSize(width: 148, height: 15))
+        let accepted = store.publication(for: "one")!
+        let mount = manager.sneakPeekMount(publication: accepted, context: layout)!
+        let wasActive = NSApp.isActive
+        autoreleasepool {
+            let child = manager.sneakPeekController(for: mount)!
+            let container = ExtensionSneakPeekContainer(content: child)
+            container.view.frame = CGRect(x: 0, y: 0, width: 148, height: 15)
+            container.viewDidLayout()
+            precondition(child.view.frame.size == CGSize(width: 148, height: 15))
+            precondition(container.view.layer?.masksToBounds == true)
+            let button = child.view.subviews.compactMap { $0 as? NSButton }.first!
+            button.performClick(nil)
+            let label = child.view.subviews.compactMap { $0 as? NSTextField }.first!
+            precondition(label.stringValue == "clicked")
+            let slider = child.view.subviews.compactMap { $0 as? NSSlider }.first!
+            slider.doubleValue = 0.7
+            slider.sendAction(slider.action!, to: slider.target)
+            precondition(label.stringValue == "slider-0.7")
+        }
+        try require(NSApp.isActive == wasActive, "native mount and direct control action dispatch do not activate")
+        request("a", 91)
+        try require(manager.sneakPeekController(for: mount) == nil, "same-ID higher sequence cannot mount before reconciliation")
+        try require(store.publication(for: "one") == accepted, "factory authorization does not reconcile")
+        await drain()
+        let targetMount = manager.sneakPeekMount(publication: store.publication(for: "one")!, context: layout)!
+        request("a", 91, displays: ["two"])
+        try require(manager.sneakPeekController(for: targetMount) == nil, "same-sequence changed targets cannot mount")
+        await drain()
+        request("a", 92, content: "null-factory")
+        await drain()
+        let nullMount = manager.sneakPeekMount(publication: store.publication(for: "one")!, context: layout)!
+        try require(manager.sneakPeekController(for: nullMount) == nil && sequence() == 92, "NULL factory leaves accepted slot, no fallback")
+
         request("a", 100)
         manager.setShowSneakPeeksInFullscreen(true, for: a.id)
         // Leave old generation callbacks queued across disable/re-enable.
@@ -219,12 +257,13 @@ struct ManagerSmoke {
         manager.enable(a)
         await drain()
         try require(sequence() == 1, "fresh runtime has fresh owner/watermark")
+        try require(manager.sneakPeekController(for: mount) == nil, "old runtime mount cannot construct replacement content")
         try require(manager.showSneakPeeksInFullscreen(for: a.id), "fullscreen preference survives runtime replacement")
         try require(reads("a") == 1, "old queued callback must not reconcile replacement or remove its pending key")
         manager.stop()
         try require(sequence() == nil && sequence("two") == nil, "stop clears all owned slots")
         try require(!manager.showSneakPeeksInFullscreen(for: b.id), "fullscreen defaults off")
-        print("PASS: Stage4 manager coalescing, ownership, invalid snapshots, generation-safe teardown, session/display/fullscreen consumption, persistence and media opt-out; no rendering advertisement")
+        print("PASS: Stage4 manager coalescing, ownership, invalid snapshots, generation-safe teardown, session/display/fullscreen consumption, persistence and media opt-out; Stage6 exact native authorization, clipping, direct button/slider action dispatch (not pointer input) and support advertisement; real pointer validation remains Stage7")
     }
 
     @MainActor static func drain() async {

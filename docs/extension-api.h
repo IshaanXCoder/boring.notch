@@ -77,11 +77,8 @@ enum BNExtensionActivityRegion {
 void *bn_extension_activity_view_v1(void *instance, const char *activity_id,
                                    int32_t region, const char *display_id);
 
-/* Partial sneak-peek capability through Stage4: runtime exports, manager
- * reconciliation/cleanup, eligibility and fullscreen settings are implemented.
- * Built-in migration, native mounting and hover/open-close integration remain
- * deferred. Public sneakPeekVersion advertisement is intentionally deferred
- * until Stage6 can render; the current host does NOT advertise support.
+/* Independent lower sneak peeks: the host implements native mounting,
+ * shared built-in ownership, eligibility and fullscreen settings.
  * Required when manifest capabilities includes "sneakPeeks". Independent of
  * liveActivities and tabs; never use activity region 2 for this content.
  * Hosts implementing this contract advertise sneakPeekVersion: 1 in update
@@ -128,7 +125,7 @@ void *bn_extension_activity_view_v1(void *instance, const char *activity_id,
  */
 const char *bn_extension_sneak_peek_v1(void *instance);
 
-/* Native lower-peek factory (not yet integrated into host presentation).
+/* Native lower-peek factory.
  * NEW +1 retained NSViewController for each
  * mount/display. Host consumes that retain. NULL means no content on that
  * display; it does not restore an older peek. Strings are borrowed for this
