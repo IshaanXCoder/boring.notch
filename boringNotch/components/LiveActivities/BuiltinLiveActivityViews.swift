@@ -100,15 +100,12 @@ struct BuiltinMusicTrailing: View {
 }
 
 struct BuiltinNotificationLeading: View {
-    @ObservedObject private var notifications = SystemNotificationManager.shared
-    let notificationID: String
+    let notification: SystemNotification
     let context: LiveActivityViewContext
 
     var body: some View {
-        if let notification = notifications.activeNotification, notification.id == notificationID {
-            NotificationSourceIcon(bundleID: notification.bundleID, size: max(0, context.height - 12))
-                .accessibilityLabel(Text(notification.appName ?? "Notification"))
-        }
+        NotificationSourceIcon(bundleID: notification.bundleID, size: max(0, context.height - 12))
+            .accessibilityLabel(Text(notification.appName ?? "Notification"))
     }
 }
 

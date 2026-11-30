@@ -9,9 +9,6 @@ enum BuiltinLiveActivityID {
     static let music = LiveActivityID(namespace: "boringnotch", name: "music")
     static let battery = LiveActivityID(namespace: "boringnotch", name: "battery")
     static let face = LiveActivityID(namespace: "boringnotch", name: "face")
-    static func notification(_ id: String) -> LiveActivityID {
-        LiveActivityID(namespace: "boringnotch", name: "notification.\(id)")
-    }
     static func osd(on displayID: String) -> LiveActivityID {
         LiveActivityID(namespace: "boringnotch", name: "osd.\(displayID)")
     }
@@ -26,7 +23,6 @@ final class BuiltinLiveActivitySource {
     private let center: LiveActivityCenter
     private let coordinator: BoringViewCoordinator
     private let music: MusicManager
-    private let notifications: SystemNotificationManager
     private var subscriptions: Set<AnyCancellable> = []
     private var registrations: [LiveActivityID: NotchActivityRegistration] = [:]
     private var descriptors: [LiveActivityID: LiveActivityDescriptor] = [:]
@@ -35,7 +31,6 @@ final class BuiltinLiveActivitySource {
         center = .shared
         coordinator = .shared
         music = .shared
-        notifications = .shared
     }
 
     func start() {
@@ -43,7 +38,6 @@ final class BuiltinLiveActivitySource {
         Publishers.MergeMany([
             coordinator.objectWillChange.eraseToAnyPublisher(),
             music.objectWillChange.eraseToAnyPublisher(),
-            notifications.objectWillChange.eraseToAnyPublisher(),
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
                 .map { _ in () }.eraseToAnyPublisher()
         ])
@@ -99,13 +93,6 @@ final class BuiltinLiveActivitySource {
                 descriptor: LiveActivityDescriptor(id: BuiltinLiveActivityID.music),
                 leading: { BuiltinMusicLeading(context: $0) },
                 trailing: { BuiltinMusicTrailing(context: $0) }
-            ))
-        }
-        if let notification = notifications.activeNotification {
-            activities.append(AnyNotchLiveActivity(
-                descriptor: LiveActivityDescriptor(id: BuiltinLiveActivityID.notification(notification.id), priority: 100),
-                leading: { BuiltinNotificationLeading(notificationID: notification.id, context: $0) },
-                trailing: { NotificationActivityIndicator(itemSize: max(0, $0.height - 12)) }
             ))
         }
         if coordinator.expandingView.show,

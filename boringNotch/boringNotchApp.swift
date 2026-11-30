@@ -138,6 +138,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var quickShareService = QuickShareService.shared
     var closeNotchTask: Task<Void, Never>?
     private lazy var windowManager = NotchWindowManager(camera: camera)
+    private lazy var notificationActivitySource = NotificationActivitySource(
+        center: .shared,
+        notifications: SystemNotificationManager.shared.$activeNotification.eraseToAnyPublisher(),
+        content: { notification, descriptor in
+            AnyNotchLiveActivity(
+                descriptor: descriptor,
+                leading: { BuiltinNotificationLeading(notification: notification, context: $0) },
+                trailing: { NotificationActivityIndicator(itemSize: max(0, $0.height - 12)) }
+            )
+        }
+    )
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -185,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             peekPolicySubscriptions.removeAll()
             windowManager.onDesktopTargetsChanged = nil
             ExtensionManager.shared.stop()
+            notificationActivitySource.stop()
             BuiltinLiveActivitySource.shared.stop()
             MusicManager.shared.destroy()
             windowManager.cleanup()
@@ -217,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsWindowController.shared.setCamera(camera)
         BuiltinLiveActivitySource.shared.start()
+        notificationActivitySource.start()
         ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
             let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
             // Match BoringViewModel's effective closed-notch fullscreen gate,
