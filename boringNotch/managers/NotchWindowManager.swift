@@ -27,6 +27,27 @@ final class NotchWindowManager {
         var dragDetector: DragDetector?
     }
 
+    var onDesktopTargetsChanged: (() -> Void)?
+
+    /// Only actual desktop hosts, not every connected screen or secure window.
+    var hostedDesktopDisplayIDs: Set<String> {
+        guard !isScreenLocked else { return [] }
+        let hosts: [(NSWindow?, String?)] = Defaults[.displayMode] == .allDisplays
+            ? contexts.map { ($0.value.window, $0.key) }
+            : [(primaryWindow, primaryViewModel.screenUUID)]
+        return Set(hosts.compactMap { window, id in
+            guard let window, window.isVisible, window.alphaValue > 0,
+                  let id, NSScreen.screen(withUUID: id) != nil else { return nil }
+            return id
+        })
+    }
+
+    private func desktopTargetsChanged() {
+        // Cleanup + recreation/reposition is one transaction. Read final hosts on
+        // the next turn so incidental window replacement does not consume peeks.
+        DispatchQueue.main.async { [weak self] in self?.onDesktopTargetsChanged?() }
+    }
+
     private(set) var contexts: [String: ScreenContext] = [:] // UUID -> ScreenContext
     private(set) var primaryWindow: NSWindow?
     let primaryViewModel: BoringViewModel
@@ -152,6 +173,7 @@ final class NotchWindowManager {
     // MARK: - Window lifecycle
 
     func cleanupWindows(shouldInvert: Bool = false) {
+        defer { desktopTargetsChanged() }
         let shouldCleanupMulti = shouldInvert ? Defaults[.displayMode] != .allDisplays : Defaults[.displayMode] == .allDisplays
 
         if shouldCleanupMulti {
@@ -210,6 +232,7 @@ final class NotchWindowManager {
             queue: .main) { [weak self] _ in
                 Task { @MainActor in
                     self?.setupDragDetectors()
+                    self?.desktopTargetsChanged()
                 }
         }
         return window
@@ -230,6 +253,7 @@ final class NotchWindowManager {
     }
 
     func adjustWindowPosition(changeAlpha: Bool = false) {
+        defer { desktopTargetsChanged() }
         guard !isScreenLocked else { reconcileLockedWindows(); return }
         let coordinator = BoringViewCoordinator.shared
         if Defaults[.displayMode] == .allDisplays {
@@ -446,6 +470,7 @@ final class NotchWindowManager {
     }
 
     func togglePopover(_ sender: Any?) {
+        defer { desktopTargetsChanged() }
         guard !isScreenLocked else { return }
         if primaryWindow?.isVisible == true {
             primaryWindow?.orderOut(nil)

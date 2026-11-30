@@ -28658,6 +28658,9 @@
         }
       }
     },
+    "Show sneak peeks in fullscreen" : {
+
+    },
     "Show source app icon on album art" : {
       "comment" : "A toggle to show or hide the icon of the app playing media, drawn on the corner of the album art.",
       "localizations" : {

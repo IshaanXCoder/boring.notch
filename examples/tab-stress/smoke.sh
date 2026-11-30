@@ -16,6 +16,7 @@ xcrun swiftc -D DEBUG -swift-version 5 -parse-as-library \
     "$activity_dir/Extensions/ExtensionPackage.swift" \
     "$activity_dir/Extensions/ExtensionActivityDescriptor.swift" \
     "$activity_dir/Extensions/ExtensionRuntime.swift" \
+    "$activity_dir/Extensions/ExtensionSneakPeekDescriptor.swift" \
     "$activity_dir/Extensions/ExtensionTabDescriptor.swift" \
     "$activity_dir/Extensions/ExtensionTabRegistry.swift" \
     "$activity_dir/Extensions/ExtensionTab.swift" \

@@ -90,6 +90,12 @@ struct ExtensionsSettingsView: View {
             ForEach(extensions.installed, id: \.id) { manifest in
                 Section {
                     LabeledContent("Version", value: manifest.version)
+                    if manifest.capabilities?.contains("sneakPeeks") == true {
+                        Toggle("Show sneak peeks in fullscreen", isOn: Binding(
+                            get: { extensions.showSneakPeeksInFullscreen(for: manifest.id) },
+                            set: { extensions.setShowSneakPeeksInFullscreen($0, for: manifest.id) }
+                        ))
+                    }
                     if extensions.enabledIDs.contains(manifest.id) {
                         if let controller = extensions.settingsControllers[manifest.id] {
                             ExtensionSettingsController(controller: controller)

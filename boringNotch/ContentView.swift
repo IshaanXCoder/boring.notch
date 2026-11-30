@@ -26,6 +26,7 @@ struct ContentView: View {
     @ObservedObject var volumeManager = VolumeManager.shared
     @ObservedObject var notificationManager = SystemNotificationManager.shared
     @ObservedObject private var activityCenter = LiveActivityCenter.shared
+    @ObservedObject private var lowerStore = LowerSneakPeekStore.shared
     @ObservedObject private var extensionTabs = ExtensionTabRegistry.shared
     @ObservedObject private var shelfState = ShelfStateViewModel.shared
     @Default(.compactMode) private var compactMode
@@ -35,7 +36,10 @@ struct ContentView: View {
     @State private var activityWidth: CGFloat = 0
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
+    @State private var hoverRegion = NotchHoverRegion()
     @State private var anyDropDebounceTask: Task<Void, Never>?
+    @State private var generalDropSource = ExtensionSneakPeekDropSourceView()
+    @State private var backgroundDropSource = ExtensionSneakPeekDropSourceView()
 
     @State private var gestureProgress: CGFloat = .zero
     @State private var horizontalMediaGestureTriggered = false
@@ -171,6 +175,23 @@ struct ContentView: View {
 
     private var usesFloatingTabs: Bool { compactMode || floatingTabsInStandardMode }
 
+    private var showsBuiltinLower: Bool {
+        coordinator.showsBuiltinLower(on: vm.screenUUID) && vm.notchState == .closed
+            && (coordinator.sneakPeekState(for: vm.screenUUID).type != .music || !vm.hideOnClosed)
+    }
+
+    private var extensionPeekMount: ExtensionSneakPeekMountID? {
+        guard vm.notchState == .closed, !coordinator.helloAnimationRunning,
+              !shouldDisplayNowPlayingFallbackNotice,
+              let publication = lowerStore.publication(for: activityContext.displayID) else { return nil }
+        let size = LowerSneakPeekLayout.contentSize(
+            closedWidth: vm.closedNotchSize.width,
+            activityWidth: selectedActivity == nil ? 0 : activityWidth,
+            outerInset: cornerRadiusInsets.closed.bottom, windowWidth: windowSize.width)
+        return ExtensionManager.shared.sneakPeekMount(publication: publication,
+            context: ExtensionSneakPeekLayoutContext(displayID: activityContext.displayID, contentSize: size))
+    }
+
     private enum ClosedNotchContent: Equatable {
         case hello
         case nowPlayingFallback
@@ -183,7 +204,7 @@ struct ContentView: View {
         if coordinator.helloAnimationRunning { return .hello }
         if nowPlayingFallbackNoticeActive { return .nowPlayingFallback }
         if let selected = activitySnapshot.selectedID { return .activity(selected) }
-        if coordinator.shouldShowSneakPeek(on: vm.screenUUID) {
+        if showsBuiltinLower {
             return .osd(coordinator.sneakPeekState(for: vm.screenUUID).type)
         }
         return .idle
@@ -254,7 +275,7 @@ struct ContentView: View {
                             ? .black.opacity(0.7) : .clear, radius: 6
                     )
                     // Removed conditional bottom padding when using custom 0 notch to keep layout stable
-                    .opacity((isNotchHeightZero && vm.notchState == .closed) ? 0.01 : 1)
+                    .opacity((isNotchHeightZero && vm.notchState == .closed && extensionPeekMount == nil) ? 0.01 : 1)
 
                 mainLayout
                     // alignment: .top matters here — without it this frame
@@ -278,7 +299,8 @@ struct ContentView: View {
                     }
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        if vm.notchState == .closed && !shouldDisplayNowPlayingFallbackNotice {
+                        if vm.notchState == .closed && !shouldDisplayNowPlayingFallbackNotice
+                            && !ExtensionSneakPeekBoundary.containsMouse {
                             doOpen()
                         }
                     }
@@ -346,7 +368,10 @@ struct ContentView: View {
             // their transparent gap. Moving down to switch tabs never starts
             // a competing hover-exit timer.
             .contentShape(Rectangle())
-            .onHover(perform: handleHover)
+            .background {
+                NotchHoverRegionView(region: hoverRegion, onChange: handleHover)
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: lowerStore.revision)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: coordinator.currentView)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: showsFloatingTabs)
         }
@@ -432,7 +457,19 @@ struct ContentView: View {
                            Rectangle().fill(.clear).frame(width: vm.closedNotchSize.width - 20, height: displayClosedNotchHeight)
                        }
 
-                        if coordinator.shouldShowSneakPeek(on: vm.screenUUID) {
+                        if let mount = extensionPeekMount {
+                            LowerSneakPeekRow {
+                                ExtensionSneakPeekContent(identity: mount) {
+                                    ExtensionManager.shared.sneakPeekController(for: mount)
+                                }
+                                .id(mount)
+                                .frame(width: mount.context.contentSize.width, height: mount.context.contentSize.height)
+                                .clipped()
+                                .padding(.leading, 4)
+                                .padding(.trailing, 8)
+                            }
+                        } else if showsBuiltinLower {
+                          LowerSneakPeekRow {
                            if (coordinator.sneakPeekState(for: vm.screenUUID).type != .music) && (coordinator.sneakPeekState(for: vm.screenUUID).type != .battery) && !Defaults[.inlineOSD] && vm.notchState == .closed {
                               SystemEventIndicatorModifier(
                                   eventType: coordinator.binding(for: vm.screenUUID).type,
@@ -450,7 +487,6 @@ struct ContentView: View {
                                       }
                                   }
                               )
-                              .padding(.bottom, 10)
                               .padding(.leading, 4)
                               .padding(.trailing, 8)
                           }
@@ -460,20 +496,22 @@ struct ContentView: View {
                                    HStack(alignment: .center) {
                                        Image(systemName: "music.note")
                                        GeometryReader { geo in
-                                           MarqueeText(musicManager.songTitle + " - " + musicManager.artistName, color: Defaults[.playerColorTinting] ? Color(nsColor: musicManager.avgColor).ensureMinimumBrightness(factor: 0.6) : .gray, delayDuration: 1.0, frameWidth: geo.size.width)
+                                           MarqueeText(LowerMusicLabel.format(title: musicManager.songTitle, artist: musicManager.artistName), color: Defaults[.playerColorTinting] ? Color(nsColor: musicManager.avgColor).ensureMinimumBrightness(factor: 0.6) : .gray, delayDuration: 1.0, frameWidth: geo.size.width)
                                        }
                                    }
                                    .foregroundStyle(.gray)
-                                   .padding(.bottom, 10)
                                }
                            }
+                          }
                        }
                         }
                       }
-                      .conditionalModifier((coordinator.shouldShowSneakPeek(on: vm.screenUUID) && (coordinator.sneakPeekState(for: vm.screenUUID).type == .music) && vm.notchState == .closed && !vm.hideOnClosed && Defaults[.sneakPeekStyles] == .standard) || (coordinator.shouldShowSneakPeek(on: vm.screenUUID) && (coordinator.sneakPeekState(for: vm.screenUUID).type != .music) && (vm.notchState == .closed))) { view in
-                          view
-                              .fixedSize()
-                      }
+                      // Not `conditionalModifier`: its if/else swaps view
+                      // identity, which rebuilds the closed live activity
+                      // (and resets its measured widths) whenever a lower
+                      // peek starts or ends.
+                      .fixedSize(horizontal: showsBuiltinLower || extensionPeekMount != nil,
+                                 vertical: showsBuiltinLower || extensionPeekMount != nil)
                       .zIndex(1)
             if vm.notchState == .open {
                 VStack {
@@ -530,8 +568,10 @@ struct ContentView: View {
                 .opacity(gestureProgress != 0 ? 1.0 - min(abs(gestureProgress) * 0.1, 0.3) : 1.0)
             }
         }
+        .background { ExtensionSneakPeekDropSource(view: generalDropSource) }
         .onDrop(of: isExtensionTabVisible ? [] : [.fileURL, .url, .utf8PlainText, .plainText, .data],
-                delegate: GeneralDropTargetDelegate(isTargeted: $dropInteraction.generalDropTargeting))
+                delegate: GeneralDropTargetDelegate(isTargeted: $dropInteraction.generalDropTargeting,
+                                                    source: generalDropSource))
     }
 
     private func nowPlayingFallbackNotice(_ notice: NowPlayingFallbackNotice) -> some View {
@@ -620,11 +660,14 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: openNotchSize.height + shadowPadding)
                 .contentShape(Rectangle())
-        .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $dropInteraction.dragDetectorTargeting) { providers in
-            dropInteraction.dropEvent = true
-            ShelfStateViewModel.shared.load(providers)
-            return true
-        }
+                .background { ExtensionSneakPeekDropSource(view: backgroundDropSource) }
+                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data],
+                        delegate: GeneralDropTargetDelegate(isTargeted: $dropInteraction.dragDetectorTargeting,
+                                                            source: backgroundDropSource) { info in
+                    dropInteraction.dropEvent = true
+                    ShelfStateViewModel.shared.load(info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .data]))
+                    return true
+                })
         } else {
             EmptyView()
         }
@@ -649,6 +692,7 @@ extension ContentView {
     /// still owns the pointer.
     private func scheduleCloseIfNotHovering(overNotch notchViewModel: BoringViewModel) {
         guard notchViewModel.notchState == .open,
+              !hoverRegion.containsPointer,
               !isHovering,
               !notchViewModel.isPopoverActive,
               extensionTabInput?.keepsNotchOpen != true else { return }
@@ -657,6 +701,10 @@ extension ContentView {
             try? await Task.sleep(for: .milliseconds(hoverExitDelayMilliseconds))
             guard !Task.isCancelled else { return }
             await MainActor.run {
+                guard !self.hoverRegion.containsPointer else {
+                    self.handleHover(true)
+                    return
+                }
                 if self.vm.notchState == .open,
                    !self.isHovering,
                    !self.vm.isPopoverActive,
@@ -670,6 +718,9 @@ extension ContentView {
 
     private func handleHover(_ hovering: Bool) {
         if coordinator.firstLaunch { return }
+        // A layout-generated exit must never cancel a pending open or start a
+        // close while the pointer is still in the actual content region.
+        if !hovering && hoverRegion.containsPointer { return }
         hoverTask?.cancel()
 
         if hovering {
@@ -692,7 +743,7 @@ extension ContentView {
 
             guard vm.notchState == .closed,
                   !shouldDisplayNowPlayingFallbackNotice,
-                  !coordinator.shouldShowSneakPeek(on: vm.screenUUID),
+                  !coordinator.blocksHoverForPeek(on: vm.screenUUID),
                   Defaults[.openNotchOnHover] else { return }
 
             hoverTask = Task {
@@ -700,10 +751,14 @@ extension ContentView {
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
+                    guard self.hoverRegion.containsPointer else {
+                        self.handleHover(false)
+                        return
+                    }
                     guard self.vm.notchState == .closed,
                           self.isHovering,
                           !self.shouldDisplayNowPlayingFallbackNotice,
-                          !self.coordinator.shouldShowSneakPeek(on: self.vm.screenUUID) else { return }
+                          !self.coordinator.blocksHoverForPeek(on: self.vm.screenUUID) else { return }
 
                     self.doOpen()
                 }
@@ -714,6 +769,10 @@ extension ContentView {
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
+                    guard !self.hoverRegion.containsPointer else {
+                        self.handleHover(true)
+                        return
+                    }
                     withAnimation(animationSpring) {
                         self.isHovering = false
                     }
@@ -876,26 +935,6 @@ struct FullScreenDropDelegate: DropDelegate {
         isTargeted = false
         onDrop()
         return true
-    }
-}
-
-struct GeneralDropTargetDelegate: DropDelegate {
-    @Binding var isTargeted: Bool
-
-    func dropEntered(info: DropInfo) {
-        isTargeted = true
-    }
-
-    func dropExited(info: DropInfo) {
-        isTargeted = false
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        return DropProposal(operation: .cancel)
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        return false
     }
 }
 

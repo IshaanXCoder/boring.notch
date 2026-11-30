@@ -25,18 +25,31 @@ enum PanDirection {
 extension View {
     func panGesture(direction: PanDirection, enabled: Bool = true, threshold: CGFloat = 4, action: @escaping (CGFloat, NSEvent.Phase) -> Void) -> some View {
         self
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard enabled else { return }
-                        let s = direction.signed(from: value.translation)
-                        guard s > 0, s.magnitude >= threshold else { return }
-                        action(s.magnitude, .changed)
-                    }
-                    .onEnded { _ in action(0, .ended) },
-                including: enabled ? .all : .subviews
-            )
+            .modifier(PanDragModifier(direction: direction, enabled: enabled, threshold: threshold, action: action))
             .background(ScrollMonitor(direction: direction, enabled: enabled, threshold: threshold, action: action))
+    }
+}
+
+private struct PanDragModifier: ViewModifier {
+    let direction: PanDirection
+    let enabled: Bool
+    let threshold: CGFloat
+    let action: (CGFloat, NSEvent.Phase) -> Void
+    @State private var excluded: Bool?
+
+    func body(content: Content) -> some View {
+        content.gesture(DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if excluded == nil { excluded = ExtensionSneakPeekBoundary.containsMouse }
+                guard enabled, excluded == false else { return }
+                let s = direction.signed(from: value.translation)
+                guard s > 0, s.magnitude >= threshold else { return }
+                action(s.magnitude, .changed)
+            }
+            .onEnded { _ in
+                if enabled && excluded == false { action(0, .ended) }
+                excluded = nil
+            }, including: enabled ? .all : .subviews)
     }
 }
 
@@ -111,7 +124,11 @@ private struct ScrollMonitor: NSViewRepresentable {
 
             // Local monitor for normal in-window scroll events.
             localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self, weak view] event in
-                guard let self = self, event.window === view?.window else { return event }
+                guard let self = self, let view, let window = view.window,
+                      event.window === window else { return event }
+                // NSEvent locations are in window coordinates, not monitor-view
+                // coordinates. Never steal lower native control scrolling.
+                guard !ExtensionSneakPeekBoundary.contains(event.locationInWindow, in: window) else { return event }
                 self.handleScroll(event)
                 return event
             }

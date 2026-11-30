@@ -195,7 +195,9 @@ final class BoringViewModel: NSObject, ObservableObject {
         camera.stopSession()
         self.notchSize = getClosedNotchSize(screenUUID: self.screenUUID)
         self.closedNotchSize = self.notchSize
+        let wasOpen = self.notchState == .open
         self.notchState = .closed
+        self.coordinator.consumeLowerOnClose(on: self.screenUUID, wasOpen: wasOpen)
         self.isPopoverActive = false
         if self.coordinator.shouldShowSneakPeek(on: self.screenUUID) {
             self.coordinator.toggleSneakPeek(status: false, type: .music, targetScreenUUID: self.screenUUID)

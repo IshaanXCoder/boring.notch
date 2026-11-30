@@ -20,6 +20,7 @@ let package = Package(
                       "Extensions/ExtensionActivity.swift", "Extensions/ExtensionActivityDescriptor.swift",
                       "Extensions/ExtensionArchive.swift", "Extensions/ExtensionInstallation.swift",
                       "Extensions/ExtensionPackage.swift", "Extensions/ExtensionRuntime.swift",
+                      "Extensions/ExtensionSneakPeekDescriptor.swift", "Extensions/ExtensionSneakPeek.swift",
                       "Extensions/ExtensionTabDescriptor.swift", "Extensions/ExtensionTabRegistry.swift",
                       "Extensions/ExtensionTab.swift",
                       "Extensions/ExtensionCatalog.swift", "Extensions/ExtensionStore.swift",
@@ -33,12 +34,14 @@ let package = Package(
                       "MeetingLinkDetectorTests.swift", "NotchUIEventTests.swift", "NotificationPanelDetectionTests.swift",
                       "NowPlayingAvailabilityTests.swift", "OTPDetectorTests.swift", "PearWebSocketRequestTests.swift",
                       "PreferenceCompatibilityTests.swift"],
-            sources: ["LiveActivityServiceTests.swift", "NotchActivityLayoutTests.swift", "ExtensionArchiveTests.swift",
+            sources: ["LiveActivityServiceTests.swift", "LowerSneakPeekStoreTests.swift", "BuiltinLowerSneakPeekAdapterTests.swift",
+                      "NotchHoverRegionTests.swift", "LowerMusicLabelTests.swift",
+                      "NotchActivityLayoutTests.swift", "ExtensionArchiveTests.swift",
                       "ExtensionPackageTests.swift", "ExtensionActivityDescriptorTests.swift", "LiveActivityCenterTests.swift",
                       "ExtensionCatalogTests.swift", "ExtensionStoreTransferTests.swift", "LockedLiveActivityViewTests.swift",
                       "ExtensionTabDescriptorTests.swift", "ExtensionTabRegistryTests.swift", "ExtensionTabScaleTests.swift",
-                      "ExtensionTabInteractionTests.swift",
-                      "NotchWorkspaceLayoutTests.swift"]
+                      "ExtensionTabInteractionTests.swift", "ExtensionSneakPeekDescriptorTests.swift",
+                      "NotchWorkspaceLayoutTests.swift", "ExtensionSneakPeekHostTests.swift"]
         )
     ]
 )

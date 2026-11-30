@@ -117,6 +117,80 @@ Existing controllers observe your own model as payload changes. They must retain
 
 The host handles camera clearance, width animation, display eligibility, selection, interruption, and resumption. See [live-activities.md](live-activities.md) for that contract. This API covers collapsed two-region activities on explicitly supported surfaces. Independent extension overlays remain owned and cleaned up by their publisher; the host does not provide a general lock-screen window API. Opting out of media snapshots with `presentation.active` does not withdraw live activities; membership follows the activity snapshot and extension lifecycle.
 
+## Independent lower sneak peeks
+
+**Implemented through Stage7's example and automated checks; physical UI validation remains pending.** The host advertises `sneakPeekVersion:1`, reconciles publications into `LowerSneakPeekStore.shared`, and mounts bounded native lower content. Built-in music/OSD use the same lower ownership lane, retaining their controls and timers. `bash examples/peek-runtime/smoke.sh` exercises the real runtime, exact-publication manager authorization and native clipping and direct button/slider action dispatch (not pointer input) with isolated preferences and simulated display eligibility. Package tests cover offscreen sizing, identity, cleanup and spatial input exclusion, including continuous lower-to-upper drag targeting. The [standalone Focus Timer](../examples/live-activity-extension/README.md#try-the-independent-lower-peek-no-25-minute-wait) now demonstrates publication, live model updates, replacement and explicit extension-timed withdrawal using its existing controls. **End** immediately publishes “Focus finished” with no upper Focus activity. Its README includes build/install commands and the outstanding physical-display/manual checklist; no physical UI validation is claimed.
+
+Stage4 host policy inputs are actual hosted desktop display UUIDs (visible, nonzero-alpha ordinary windows in the current display mode), not all `NSScreen` displays. Cleanup/recreation/reposition notifications read final hosts on the next main-queue turn, avoiding false departures during incidental window replacement. Stage4 itself adds no `close()` or notch-state withdrawal hook. Fullscreen suppression matches the effective closed-notch gate used by `BoringViewModel`: detection enabled (`hideNotchOption != never`) and the detector's per-display status, including its now-playing-only filtering. Stage5 now shares lower ownership with built-ins, gates their lower rendering and hover behavior against the current slot, and consumes a display's presentation on genuine open-to-closed transitions (not incidental closes). Raw built-in inline/header state and built-in timers remain independent. Stage6 mounts native views only after checking the exact accepted owner, runtime generation, sequence, local ID and complete live snapshot (including targets); pending higher-sequence or retargeted snapshots cannot bypass deferred reconciliation.
+
+Eligibility transitions drain the latest snapshot under the previous policy before relaxing it, then clear newly ineligible owned targets. Requests pending while unavailable/suppressed/unhosted are therefore consumed rather than replayed. A host transition is conservative: a pending publication is resolved against the pre-transition hosted set; added/reconnected hosts need a higher-sequence republication. The per-extension fullscreen preference is persisted by manifest ID, defaults off, and is shown even without an extension settings controller (also while disabled). It is independent of `presentation.active`, which remains only a media-update opt-out.
+
+The `sneakPeeks` capability is independent of `liveActivities` and `tabs`. It supplies the below-notch presentation, not a third activity region, mirrored-notification queue, or expanded workspace. An extension may provide peeks without publishing any activity. Pairing an activity with a peek is extension behavior; withdrawing one does not automatically withdraw the other.
+
+Declare `"sneakPeeks"` in manifest capabilities and export:
+
+```c
+const char *bn_extension_sneak_peek_v1(void *instance);
+void *bn_extension_sneak_peek_view_v1(
+    void *instance, const char *peek_id, const char *context_json);
+```
+
+Supporting hosts advertise `"sneakPeekVersion":1` in update JSON. Check this before using the capability: older v1 hosts accept unknown capabilities but do not provide this functionality. Both exports are required when declaring the capability on a supporting host. Existing bundles need no changes.
+
+### Publication and withdrawal
+
+The snapshot is a separate JSON contribution, not a field inside an activity:
+
+```json
+{"sequence":1,"sneakPeek":{"id":"agent-finished","displays":["display-uuid"]}}
+```
+
+Notify with `command(context, "sneakPeeks.changed", 0)`. As with activities/tabs, the host defers and coalesces notifications; only the latest snapshot is accepted. This is not a lossless event queue. The snapshot follows the same borrowed-pointer, main-thread and 65,536-byte rules as activities. Null pointers or malformed snapshots withdraw only this provider's current peeks and report an error.
+
+Each runtime publishes at most one peek, optionally targeting multiple displays. IDs use the existing activity local-ID grammar and 100-byte limit. Display arrays use the existing 32-entry/128-byte-per-ID limits. Omitting `displays` targets currently hosted eligible displays; an empty array targets none. Connecting or creating a window later does not replay the publication.
+
+`sequence` is an integer from 0 through 9,007,199,254,740,991, scoped to the runtime instance. Return `{"sequence":0,"sneakPeek":null}` initially. A nonempty publication must use a strictly higher sequence than any previously consumed sequence. Increase it even when deliberately showing the same content ID again.
+
+- A higher sequence replaces the provider's previous publication and the current peek on each target display. Previous targets no longer included are cleared only if this provider still owns them.
+- Same-sequence rereads do not show content again, reclaim a replaced slot, or change the ID/targets. Update the existing observable model or AppKit view directly for live content.
+- Lower sequences are stale and ignored.
+- Withdraw by returning `{"sequence":1,"sneakPeek":null}` at the current or a higher sequence, then notifying. A withdrawn or host-dismissed sequence cannot show again; intentional republication needs a higher sequence.
+
+There is **no host-default duration, automatic expiry, or extension-peek enable toggle**. The extension owns publication and timing, including scheduling its own withdrawal. Playback-specific sneak-peek preferences remain music-only; existing OSD preferences remain unchanged. The host provides one active lower slot per display, shared with built-ins. Last accepted publication wins with no priority field, queue, cycling or restoration. Withdrawing A cannot remove B after B replaced A. Withdrawing B leaves the slot empty, not A.
+
+Disable/uninstall/runtime teardown clears only the runtime's owned slots before destruction. Built-in peeks retain their existing timed behavior, but stale timers cannot dismiss newer extension content. The upper activity selector retains its independent priorities and fallback behavior.
+
+The Focus Timer example returns sequence zero/null on create and waits for support
+advertisement and a control action before publishing. Start/Pause/Resume/End use a
+stable `focus-summary` ID and a higher sequence each time. Its native row observes
+the shared timer model without changing membership/sequence on each tick. Each
+publication cancels/replaces an extension-owned eight-second task; firing that task
+withdraws at the current sequence. Destroy cancels the task and ticker and detaches
+host callbacks. The standalone smoke drives the scheduled withdrawal action with a
+deterministic manual-clock fixture seam, not elapsed-time sleeps/polling. A burst
+of control actions may coalesce to only the final snapshot. Neither timer firing,
+re-enabling the extension, nor eligibility returning restores an older publication.
+
+### Native content and presentation
+
+The factory receives the local ID and borrowed context JSON:
+
+```json
+{"displayID":"display-uuid","contentSize":{"width":200,"height":28}}
+```
+
+Dimensions are examples, not constants. The host derives finite bounds from the built-in lower-peek layout, owns outer padding/animation, and clips native content. The current one-row policy uses the existing OSD icon's 15-point row, 4/8-point side insets and 10-point bottom padding. Content width follows the current closed upper width (including selected-activity expansion), capped within the existing 640-point window after outer padding, never extension preferred size. Offscreen baseline measurements at upper widths 160/300/600 found total heights of 59 points for music and 65 for OSD with a 32-point upper region: the existing ideal GeometryReader/music row is 9 points, OSD is 15, with the existing stack spacing and bottom inset. Built-ins keep those implicit heights; the native boundary deliberately uses the larger existing one-row OSD budget, not a tab viewport. Preferred/intrinsic size cannot resize the notch. Return a fresh **+1 retained NSViewController per mount/display**, or null for no content on that display. A null result never restores older content. Use an `NSHostingController` or AppKit controller; retain model state independently of the extension instance through removal transitions. Publication, display or bounds changes may remount content; ordinary live updates do not.
+
+Mouse controls such as buttons and sliders may receive input inside the bounds. The peek API does not add tab keyboard-focus or popover keep-open machinery. Mounting and passive updates must not activate the application.
+
+Presentation policies:
+
+- Desktop lower content only, while the notch is closed. No lock-screen sneak peeks.
+- Active peeks block hover-to-open, preserving current behavior. Clicking/gesturing can still open the notch: opening hides the lower content, and closing consumes the presentation. An incidental close/reposition while already closed does not withdraw an extension's publication.
+- Lock, sleep or inactive session clears content; requests while unavailable are consumed without replay. Wake/unlock requires a new higher-sequence publication.
+- Removed/non-hosted display targets are cleared; reconnecting requires republication.
+- A host-owned **Show sneak peeks in fullscreen** toggle appears in each peek-capable extension's settings section, default off. With it off, respect closed-notch fullscreen suppression; suppressed presentations are consumed, not replayed later. Enabling it permits fullscreen presentation only where a hosted display is otherwise eligible.
+
 ## Native tabs
 
 Declare `"capabilities":["tabs"]` for tabs alone, or `["liveActivities","tabs"]` for both. Publish tab metadata and supply a view factory:

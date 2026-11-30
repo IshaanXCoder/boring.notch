@@ -12,7 +12,11 @@ import AppKit
 
 private final class ExtensionCommandContext: NSObject {
     let id: String
-    init(id: String) { self.id = id }
+    let command: (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void
+    init(id: String, command: @escaping (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void) {
+        self.id = id
+        self.command = command
+    }
 }
 
 /// C ABI keeps extensions independent of the app's Swift module and compiler ABI.
@@ -52,11 +56,13 @@ final class ExtensionRuntime {
     private let settings: Settings
     private let activities: Activities?
     private let activityView: ActivityView?
+    private let sneakPeek: Activities?
+    private let sneakPeekView: TabViewV2?
     private let tabs: Activities?
     private let tabView: TabView?
     private let tabViewV2: TabViewV2?
 
-    init(url: URL, command: Command) throws {
+    init(url: URL, command: @escaping (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void) throws {
         let (manifest, executable) = try ExtensionPackage.inspect(url)
         let publisher = try ExtensionPackage.verifySignature(at: url)
         guard ExtensionTrustStore.isApproved(publisher, for: manifest.id) else { throw ExtensionError.unapprovedPublisher }
@@ -72,7 +78,7 @@ final class ExtensionRuntime {
         // Do not dlclose Swift code: its metadata can outlive plugin instances in the runtime.
         self.handle = handle
         self.manifest = manifest
-        self.commandContext = ExtensionCommandContext(id: manifest.id)
+        self.commandContext = ExtensionCommandContext(id: manifest.id, command: command)
         func symbol<T>(_ name: String, _: T.Type) throws -> T {
             guard let address = dlsym(handle, name) else { throw ExtensionError.incompatibleBinary }
             return unsafeBitCast(address, to: T.self)
@@ -93,6 +99,13 @@ final class ExtensionRuntime {
             activities = nil
             activityView = nil
         }
+        if manifest.capabilities?.contains("sneakPeeks") == true {
+            sneakPeek = try symbol("bn_extension_sneak_peek_v1", Activities.self)
+            sneakPeekView = try symbol("bn_extension_sneak_peek_view_v1", TabViewV2.self)
+        } else {
+            sneakPeek = nil
+            sneakPeekView = nil
+        }
         if manifest.capabilities?.contains("tabs") == true {
             tabs = try symbol("bn_extension_tabs_v1", Activities.self)
             tabView = optionalSymbol("bn_extension_tab_view_v1", TabView.self)
@@ -104,7 +117,11 @@ final class ExtensionRuntime {
             tabViewV2 = nil
         }
         Self.commandContexts.append(commandContext)
-        guard let instance = create(Unmanaged.passUnretained(commandContext).toOpaque(), command) else {
+        guard let instance = create(Unmanaged.passUnretained(commandContext).toOpaque(), { context, name, value in
+            guard Thread.isMainThread, let context else { return }
+            let owner = Unmanaged<ExtensionCommandContext>.fromOpaque(context).takeUnretainedValue()
+            owner.command(context, name, value)
+        }) else {
             throw ExtensionError.incompatibleBinary
         }
         self.instance = instance
@@ -137,6 +154,28 @@ final class ExtensionRuntime {
         let snapshot: ExtensionActivitySnapshot = try decodeSnapshot(activities(instance))
         try snapshot.validate()
         return snapshot
+    }
+
+    func sneakPeekSnapshot() throws -> ExtensionSneakPeekSnapshot {
+        guard let instance, let sneakPeek else { return ExtensionSneakPeekSnapshot(sequence: 0, sneakPeek: nil) }
+        let snapshot: ExtensionSneakPeekSnapshot = try decodeSnapshot(sneakPeek(instance))
+        try snapshot.validate()
+        return snapshot
+    }
+
+    func sneakPeekController(id: String, context: ExtensionSneakPeekLayoutContext,
+                             expected: ExtensionSneakPeekSnapshot? = nil) -> NSViewController? {
+        guard let instance, let sneakPeekView, context.isValid,
+              let snapshot = try? sneakPeekSnapshot(), snapshot.sneakPeek?.id == id,
+              expected.map({ $0 == snapshot }) ?? true,
+              let data = try? JSONEncoder().encode(context),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        let pointer = id.withCString { peekID in
+            json.withCString { sneakPeekView(instance, peekID, $0) }
+        }
+        guard let pointer else { return nil }
+        // Fresh +1 ownership per mount/display, just like native tab controllers.
+        return Unmanaged<NSViewController>.fromOpaque(pointer).takeRetainedValue()
     }
 
     func tabSnapshot() throws -> ExtensionTabSnapshot {

@@ -22,6 +22,7 @@ private final class FocusState: ObservableObject {
     private(set) var activityID = "focus-0"
     private var session = 0
     var activitiesChanged: (() -> Void)?
+    var peekRequested: (() -> Void)?
     // Independent sizing signal: the smoke test changes native preferred size
     // without publishing SwiftUI state or replacing the activity descriptor.
     let additionalLeadingWidth = CurrentValueSubject<CGFloat, Never>(0)
@@ -41,6 +42,7 @@ private final class FocusState: ObservableObject {
         isActive = true
         isRunning = true
         activitiesChanged?()
+        peekRequested?()
     }
 
     func togglePause() {
@@ -55,6 +57,7 @@ private final class FocusState: ObservableObject {
             isRunning = true
         }
         activitiesChanged?()
+        peekRequested?()
     }
 
     func end() {
@@ -62,11 +65,12 @@ private final class FocusState: ObservableObject {
         isRunning = false
         isActive = false
         activitiesChanged?()
+        peekRequested?()
     }
 
-    func tick() {
+    func tick(now: Date = Date()) {
         guard isAvailable, isActive, isRunning, let deadline else { return }
-        remainingSeconds = max(0, Int(ceil(deadline.timeIntervalSinceNow)))
+        remainingSeconds = max(0, Int(ceil(deadline.timeIntervalSince(now))))
         if remainingSeconds == 0 { end() }
     }
 
@@ -74,6 +78,7 @@ private final class FocusState: ObservableObject {
         // Views can outlive the C instance. Their controls become inert, and they
         // can no longer call a command callback with the old host context.
         activitiesChanged = nil
+        peekRequested = nil
         isAvailable = false
         end()
     }
@@ -259,6 +264,48 @@ private struct FocusControls: View {
     }
 }
 
+/// One clipped, passive row. Each mount owns a controller/subscription, while
+/// the timer model survives instance destruction through the controller retain.
+@MainActor
+private final class FocusPeekController: NSViewController {
+    private let state: FocusState
+    private var subscription: AnyCancellable?
+
+    init(state: FocusState, size: CGSize) {
+        self.state = state
+        super.init(nibName: nil, bundle: nil)
+        let label = NSTextField(labelWithString: "")
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = .white
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        view = label
+        preferredContentSize = size
+        subscription = Publishers.CombineLatest3(state.$isActive, state.$isRunning, state.$remainingSeconds)
+            .sink { [weak label] active, running, seconds in
+                label?.stringValue = active
+                    ? String(format: "Focus %@ · %02d:%02d", running ? "running" : "paused", seconds / 60, seconds % 60)
+                    : "Focus finished"
+            }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+}
+
+private struct PeekLayoutContext: Decodable {
+    let displayID: String?
+    let contentSize: TabLayoutContext.ContentSize
+
+    static func decode(_ json: UnsafePointer<CChar>) -> Self? {
+        let count = strnlen(json, 65_537)
+        guard count <= 65_536,
+              let context = try? JSONDecoder().decode(Self.self, from: Data(bytes: json, count: count)),
+              context.contentSize.isValid else { return nil }
+        return context
+    }
+}
+
 @MainActor
 private final class FocusPlugin {
     let state = FocusState()
@@ -270,6 +317,15 @@ private final class FocusPlugin {
     private var tabVisible = true
     private var tabTitle = "Focus"
     private var receivedInitialSnapshot = false
+    private var supportsPeek = false
+    private var peekSequence = 0
+    private var peekPublished = false
+    private var withdrawal: Task<Void, Never>?
+    private var pendingWithdrawal: (() -> Void)?
+    // Standalone fixture seam: execute the same scheduled action synchronously,
+    // without sleeping/polling. Never enabled by the app or by user controls.
+    private var manualWithdrawalClock = false
+    private var capturedWithdrawal: (() -> Void)?
 
     init(context: UnsafeMutableRawPointer?, command: @escaping BNExtensionCommand) {
         self.context = context
@@ -279,6 +335,7 @@ private final class FocusPlugin {
             guard let self else { return }
             "activities.changed".withCString { self.command(self.context, $0, 0) }
         }
+        state.peekRequested = { [weak self] in self?.showPeek() }
         ticker = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
@@ -295,6 +352,42 @@ private final class FocusPlugin {
         if let deadline = state.deadline { activity["expiresAt"] = deadline.timeIntervalSince1970 }
         let value: [String: Any] = ["activities": state.isActive ? [activity] : []]
         return encodeSnapshot(value)
+    }
+
+    func peekSnapshot() -> UnsafePointer<CChar>? {
+        encodeSnapshot(["sequence": peekSequence,
+                        "sneakPeek": peekPublished ? ["id": "focus-summary"] : NSNull()])
+    }
+
+    private func showPeek() {
+        guard supportsPeek, state.isAvailable else { return }
+        cancelWithdrawal()
+        peekSequence += 1
+        peekPublished = true
+        "sneakPeeks.changed".withCString { command(context, $0, 0) }
+        let sequence = peekSequence
+        pendingWithdrawal = { [weak self] in
+            guard let self, self.state.isAvailable, self.peekPublished, self.peekSequence == sequence else { return }
+            self.cancelWithdrawal()
+            self.peekPublished = false
+            "sneakPeeks.changed".withCString { self.command(self.context, $0, 0) }
+        }
+        guard !manualWithdrawalClock, let action = pendingWithdrawal else { return }
+        withdrawal = Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            action()
+        }
+    }
+
+    private func cancelWithdrawal() {
+        withdrawal?.cancel()
+        withdrawal = nil
+        pendingWithdrawal = nil
+    }
+
+    func peekController(id: String, layout: PeekLayoutContext) -> NSViewController? {
+        guard state.isAvailable, supportsPeek, peekPublished, id == "focus-summary" else { return nil }
+        return FocusPeekController(state: state, size: layout.contentSize.size)
     }
 
     func tabSnapshot() -> UnsafePointer<CChar>? {
@@ -340,6 +433,16 @@ private final class FocusPlugin {
         case "example.focus.start": state.start()
         case "example.focus.togglePause": state.togglePause()
         case "example.focus.end": state.end()
+        case "example.focus.advance":
+            if let deadline = state.deadline { state.tick(now: deadline.addingTimeInterval(-60)) }
+        case "example.focus.complete":
+            if let deadline = state.deadline { state.tick(now: deadline) }
+        case "example.peek.manualClock":
+            cancelWithdrawal()
+            manualWithdrawalClock = true
+        case "example.peek.fireWithdrawal": pendingWithdrawal?()
+        case "example.peek.captureWithdrawal": capturedWithdrawal = pendingWithdrawal
+        case "example.peek.fireCapturedWithdrawal": capturedWithdrawal?()
         case "example.focus.widen": state.additionalLeadingWidth.send(40)
         case "example.focus.compact": state.additionalLeadingWidth.send(0)
         case "example.tab.hide":
@@ -355,8 +458,11 @@ private final class FocusPlugin {
         }
     }
 
-    func receiveSnapshot() {
-        guard state.isAvailable, !receivedInitialSnapshot else { return }
+    func receiveSnapshot(_ data: Data) {
+        guard state.isAvailable else { return }
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        supportsPeek = (json?["sneakPeekVersion"] as? Int) == 1
+        guard !receivedInitialSnapshot else { return }
         receivedInitialSnapshot = true
         // This extension owns its timer. Suspending media delivery leaves both
         // its registered activity and tab available.
@@ -366,6 +472,9 @@ private final class FocusPlugin {
     func stop() {
         ticker?.cancel()
         ticker = nil
+        cancelWithdrawal()
+        capturedWithdrawal = nil
+        peekPublished = false
         state.shutdown()
         settings = nil
         free(jsonBuffer)
@@ -393,7 +502,7 @@ public func updateFocusPlugin(_ pointer: UnsafeMutableRawPointer, _ bytes: Unsaf
     // This example has its own state and needs no host media data. Extensions
     // that consume snapshots should copy/parse bytes here and ignore unknown keys.
     guard Thread.isMainThread, count >= 0 else { return }
-    Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue().receiveSnapshot()
+    Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue().receiveSnapshot(Data(bytes: bytes, count: count))
 }
 
 @_cdecl("bn_extension_event_v1")
@@ -427,6 +536,24 @@ public func activityViewFocusPlugin(
     guard Thread.isMainThread else { return nil }
     guard let controller = Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue()
         .controller(activityID: String(cString: activityID), region: region) else { return nil }
+    return Unmanaged.passRetained(controller).toOpaque()
+}
+
+@_cdecl("bn_extension_sneak_peek_v1")
+@MainActor
+public func peekFocusPlugin(_ pointer: UnsafeMutableRawPointer) -> UnsafePointer<CChar>? {
+    guard Thread.isMainThread else { return nil }
+    return Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue().peekSnapshot()
+}
+
+@_cdecl("bn_extension_sneak_peek_view_v1")
+@MainActor
+public func peekViewFocusPlugin(
+    _ pointer: UnsafeMutableRawPointer, _ peekID: UnsafePointer<CChar>, _ contextJSON: UnsafePointer<CChar>
+) -> UnsafeMutableRawPointer? {
+    guard Thread.isMainThread, let layout = PeekLayoutContext.decode(contextJSON),
+          let controller = Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue()
+            .peekController(id: String(cString: peekID), layout: layout) else { return nil }
     return Unmanaged.passRetained(controller).toOpaque()
 }
 

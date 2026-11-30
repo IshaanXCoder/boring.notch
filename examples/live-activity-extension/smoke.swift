@@ -23,7 +23,9 @@ struct ExtensionSmoke {
             }
         }
         defer { runtime.stop() }
-        try require(runtime.manifest.capabilities == ["liveActivities", "tabs"], "capability manifest")
+        try require(runtime.manifest.capabilities == ["liveActivities", "tabs", "sneakPeeks"], "capability manifest")
+        try require(try runtime.sneakPeekSnapshot().sequence == 0 && runtime.sneakPeekSnapshot().sneakPeek == nil,
+                    "real runtime starts with no peek")
         let tabRegistry = ExtensionTabRegistry()
         let tabs = try runtime.tabSnapshot()
         try require(tabs.tabs.count == 1 && tabs.tabs.first?.title == "Focus", "native tab publication")
@@ -48,6 +50,7 @@ struct ExtensionSmoke {
                     && customTab.preferredContentSize == CGSize(width: 520, height: 120), "v2 receives actual content bounds")
         try require(runtime.tabController(id: "missing", context: regularContext) == nil, "unknown tab rejected")
         try verifyLegacyAndInvalidContexts(bundle: bundle)
+        try verifyPeekLifecycle(bundle: bundle)
         let tabHost = makeTabHost(id: tabID, registry: tabRegistry, presentation: .regular)
         let compactTabHost = makeTabHost(id: tabID, registry: tabRegistry, presentation: .compact)
         defer { tabHost.window.close(); compactTabHost.window.close() }
@@ -130,6 +133,7 @@ struct ExtensionSmoke {
         runtime.stop()
         try require(try runtime.activitySnapshot().activities.isEmpty, "stopped runtime has no activities")
         try require(try runtime.tabSnapshot().tabs.isEmpty, "stopped runtime has no tabs")
+        try require(try runtime.sneakPeekSnapshot().sneakPeek == nil, "stopped runtime has no peek")
         firstTab.view.layoutSubtreeIfNeeded()
         secondTab.view.layoutSubtreeIfNeeded()
         tabRegistry.remove(providerID: runtime.manifest.id)
@@ -142,7 +146,7 @@ struct ExtensionSmoke {
         secondHost.view.layoutSubtreeIfNeeded()
         runtime.send(event: "example.focus.start")
         try require(SmokeCommands.values == commandsBeforeStop, "no callbacks after destruction")
-        print("PASS: standalone ABI, signed package, v2 presentation/bounds, regular and compact shared live state, legacy v1 layout, invalid context rejection, tab metadata and withdrawal, independent views, native size 337→417→337, SwiftUI size 337→353→337, safe teardown")
+        print("PASS: \(assertionCount) assertions; peek support detection, factory contexts, shared model, sequence/republication/withdrawal, deterministic timer cancellation and retained teardown; standalone ABI, signed package, v2 presentation/bounds, regular and compact shared live state, legacy v1 layout, invalid context rejection, tab metadata and withdrawal, independent views, native size 337→417→337, SwiftUI size 337→353→337, safe teardown")
     }
 
     @MainActor
@@ -207,6 +211,126 @@ struct ExtensionSmoke {
                     && compact.preferredContentSize == CGSize(width: 319, height: 128), "forward compatible context decoder")
     }
 
+    /// Drive the signed example's real ABI with a deterministic withdrawal clock.
+    /// This does not test wall-clock timing or physical pointer/display behavior.
+    @MainActor
+    private static func verifyPeekLifecycle(bundle: URL) throws {
+        typealias Command = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void
+        typealias Create = @convention(c) (UnsafeMutableRawPointer?, Command) -> UnsafeMutableRawPointer?
+        typealias Destroy = @convention(c) (UnsafeMutableRawPointer) -> Void
+        typealias Update = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<UInt8>, Int) -> Void
+        typealias Event = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
+        typealias Snapshot = @convention(c) (UnsafeMutableRawPointer) -> UnsafePointer<CChar>?
+        typealias ViewFactory = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
+        guard let executable = Bundle(url: bundle)?.executableURL,
+              let handle = dlopen(executable.path, RTLD_NOW | RTLD_LOCAL) else {
+            throw SmokeFailure.failed("cannot inspect peek exports")
+        }
+        defer { dlclose(handle) }
+        let create: Create = try symbol("bn_extension_create_v1", in: handle)
+        let destroy: Destroy = try symbol("bn_extension_destroy_v1", in: handle)
+        let update: Update = try symbol("bn_extension_update_v1", in: handle)
+        let event: Event = try symbol("bn_extension_event_v1", in: handle)
+        let snapshot: Snapshot = try symbol("bn_extension_sneak_peek_v1", in: handle)
+        let activities: Snapshot = try symbol("bn_extension_activities_v1", in: handle)
+        let factory: ViewFactory = try symbol("bn_extension_sneak_peek_view_v1", in: handle)
+        PeekCommands.values = []
+        guard let instance = create(nil, { _, name, _ in
+            guard let name else { return }
+            MainActor.assumeIsolated { PeekCommands.values.append(String(cString: name)) }
+        }) else { throw SmokeFailure.failed("peek create") }
+        var destroyed = false
+        defer { if !destroyed { destroy(instance) } }
+        func send(_ name: String) { name.withCString { event(instance, $0) } }
+        func support(_ json: String) {
+            Array(json.utf8).withUnsafeBufferPointer { update(instance, $0.baseAddress!, $0.count) }
+        }
+        func read(_ getter: Snapshot) throws -> [String: Any] {
+            guard let bytes = getter(instance),
+                  let value = try JSONSerialization.jsonObject(with: Data(String(cString: bytes).utf8)) as? [String: Any] else {
+                throw SmokeFailure.failed("peek JSON")
+            }
+            return value
+        }
+        func sequence() throws -> Int { try read(snapshot)["sequence"] as? Int ?? -1 }
+        func published() throws -> Bool { try read(snapshot)["sneakPeek"] is [String: Any] }
+        func controller(_ json: String, id: String = "focus-summary") -> NSViewController? {
+            guard let pointer = id.withCString({ id in json.withCString { factory(instance, id, $0) } }) else { return nil }
+            return Unmanaged<NSViewController>.fromOpaque(pointer).takeRetainedValue()
+        }
+        try require(PeekCommands.values.isEmpty && (try sequence()) == 0 && !(try published()), "no create publication or callback")
+        send("example.peek.manualClock")
+        send("example.focus.togglePause")
+        support(#"{"unknownFutureField":true}"#)
+        send("example.focus.togglePause")
+        support(#"{"sneakPeekVersion":2}"#)
+        send("example.focus.togglePause")
+        try require(try sequence() == 0 && !PeekCommands.values.contains("sneakPeeks.changed"), "old/unsupported hosts do not publish")
+        support(#"{"sneakPeekVersion":1,"future":true}"#)
+        try require(try sequence() == 0, "support advertisement is not a user publication")
+        send("example.focus.togglePause")
+        try require(try sequence() == 1 && published(), "explicit control publishes")
+        let a = #"{"displayID":"a","contentSize":{"width":210,"height":15}}"#
+        let b = #"{"displayID":null,"contentSize":{"width":170,"height":15},"future":true}"#
+        guard let first = controller(a), let second = controller(b),
+              let firstLabel = first.view as? NSTextField, let secondLabel = second.view as? NSTextField else {
+            throw SmokeFailure.failed("peek native controllers")
+        }
+        try require(first !== second && first.view !== second.view, "fresh +1 peek views per display/mount")
+        try require(first.preferredContentSize == CGSize(width: 210, height: 15)
+                    && second.preferredContentSize == CGSize(width: 170, height: 15), "peek finite mount bounds")
+        try require(controller(a, id: "missing") == nil, "unknown peek rejected")
+        for invalid in ["{}", #"{"contentSize":{"width":0,"height":15}}"#,
+                        #"{"contentSize":{"width":200,"height":-1}}"#,
+                        #"{"displayID":3,"contentSize":{"width":200,"height":15}}"#,
+                        String(repeating: " ", count: 65_537)] {
+            try require(controller(invalid) == nil, "invalid peek context rejected")
+        }
+        let text = firstLabel.stringValue
+        let callbacks = PeekCommands.values
+        send("example.focus.advance")
+        try require(firstLabel.stringValue != text && firstLabel.stringValue == secondLabel.stringValue,
+                    "mounted peeks share live timer model")
+        try require(try sequence() == 1 && published() && PeekCommands.values == callbacks,
+                    "live payload does not republish or change membership/sequence")
+        send("example.peek.captureWithdrawal")
+        send("example.focus.togglePause")
+        let replacementCallbacks = PeekCommands.values
+        send("example.peek.fireCapturedWithdrawal")
+        try require(try sequence() == 2 && published() && PeekCommands.values == replacementCallbacks,
+                    "canceled old timer cannot withdraw replacement")
+        try require(try sequence() == 2 && published(), "pause deliberately replaces with higher sequence")
+        send("example.peek.fireWithdrawal")
+        try require(try sequence() == 2 && !published(), "extension scheduled action explicitly withdraws at current sequence")
+        let withdrawnCallbacks = PeekCommands.values
+        send("example.peek.fireWithdrawal")
+        try require(PeekCommands.values == withdrawnCallbacks, "withdrawal action canceled after firing")
+        send("example.focus.togglePause")
+        try require(try sequence() == 3 && published(), "same ID republication gets higher sequence")
+        send("example.focus.complete")
+        try require(try sequence() == 4 && published(), "completion replaces pending timer/publication")
+        try require(try (read(activities)["activities"] as? [Any])?.isEmpty == true,
+                    "finished peek exists without any upper Focus activity")
+        try require(firstLabel.stringValue == "Focus finished" && secondLabel.stringValue == "Focus finished",
+                    "retained controllers observe completion")
+        send("example.peek.captureWithdrawal")
+        send("example.peek.fireWithdrawal")
+        try require(try sequence() == 4 && !published(), "replacement timer owns current withdrawal")
+        let completionCallbacks = PeekCommands.values
+        send("example.peek.fireCapturedWithdrawal")
+        try require(PeekCommands.values == completionCallbacks, "already consumed timer callback stays inert")
+        try require(controller(a) == nil, "withdrawn content cannot mount")
+        send("example.focus.start")
+        try require(try sequence() == 5 && published(), "new session republishes")
+        let beforeDestroy = PeekCommands.values
+        destroy(instance)
+        destroyed = true
+        first.view.layoutSubtreeIfNeeded()
+        second.view.layoutSubtreeIfNeeded()
+        try require(PeekCommands.values == beforeDestroy && firstLabel.stringValue == "Focus finished",
+                    "destroy cancels pending withdrawal and retained models stay safe/inert")
+    }
+
     private static func symbol<T>(_ name: String, in handle: UnsafeMutableRawPointer) throws -> T {
         guard let address = dlsym(handle, name) else { throw SmokeFailure.failed("missing \(name)") }
         return unsafeBitCast(address, to: T.self)
@@ -246,9 +370,17 @@ struct ExtensionSmoke {
         views.forEach { $0.layoutSubtreeIfNeeded() }
     }
 
-    static func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
+    @MainActor private static var assertionCount = 0
+
+    @MainActor static func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
+        assertionCount += 1
         if try !condition() { throw SmokeFailure.failed(message) }
     }
+}
+
+@MainActor
+private enum PeekCommands {
+    static var values: [String] = []
 }
 
 @MainActor

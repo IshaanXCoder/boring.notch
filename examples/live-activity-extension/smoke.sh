@@ -20,6 +20,7 @@ xcrun swiftc -swift-version 5 -strict-concurrency=complete -D DEBUG -parse-as-li
   "$source/Extensions/ExtensionActivityDescriptor.swift" \
   "$source/Extensions/ExtensionActivity.swift" \
   "$source/Extensions/ExtensionRuntime.swift" smoke.swift \
+  "$source/Extensions/ExtensionSneakPeekDescriptor.swift" \
   "$source/Extensions/ExtensionTabDescriptor.swift" \
   "$source/Extensions/ExtensionTabRegistry.swift" \
   "$source/Extensions/ExtensionTab.swift" \
