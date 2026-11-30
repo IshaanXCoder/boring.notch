@@ -90,15 +90,10 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
             let next = ActivitySideWidths(leading: leading, trailing: trailing)
             ActivitySideWidthCache.store(next, for: contentID, height: height)
             guard next != idealWidths else { return }
-            if idealWidths == ActivitySideWidths() {
-                // First measurement with no cached seed: snap rather than
-                // grow from zero, which reads as a flicker.
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) { idealWidths = next }
-            } else {
-                idealWidths = next
-            }
+            // A new activity has no cached widths: let the sideWidth animation
+            // open it on its first measurement too. Cached widths still avoid
+            // collapsing and reopening an activity when the notch closes.
+            idealWidths = next
         }
         .onPreferenceChange(ActivityHostWidthKey.self, perform: onWidthChange)
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: metrics.sideWidth)
@@ -138,6 +133,15 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         }
         .frame(width: metrics.sideWidth, height: metrics.height, alignment: alignment)
         .clipped()
+        // Keep providers measurable, but reveal them with the sideWidth
+        // animation instead of exposing opaque icons on the first measurement.
+        // Cached widths start visible; Reduce Motion uses the same gate without
+        // animation. Keep this outside the content's identity transition.
+        .opacity(metrics.sideWidth > 0 ? 1 : 0)
+             .animation(
+                 reduceMotion ? nil : .easeInOut(duration: 0.3),
+                 value: metrics.sideWidth > 0
+             )
         .contentShape(Rectangle())
     }
 }
