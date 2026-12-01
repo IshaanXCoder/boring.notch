@@ -223,9 +223,9 @@ void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
  * apiVersion remains 1. Supporting hosts advertise lockScreenWidgetVersion: 1
  * in update JSON; providers must check that advertisement before relying on
  * support. The current host does not advertise or implement this capability.
- * Publication is required when manifest capabilities includes
- * "lockScreenWidgets". The native view factory is defined separately; this
- * publication contract alone does not provide rendering support.
+ * Both publication and native view factory exports below are required when
+ * manifest capabilities includes "lockScreenWidgets". These declarations alone
+ * do not provide rendering support.
  *
  * Borrowed NUL-terminated UTF-8 JSON, at most 65,536 bytes excluding NUL.
  * Host copies before its next extension call. All calls are main-thread only.
@@ -259,6 +259,49 @@ void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
  * valid publication restores offering availability.
  */
 const char *bn_extension_lock_screen_widgets_v1(void *instance);
+
+/* Standalone lock-screen widget native factory (not yet implemented).
+ * Main-thread only. Return a NEW +1 retained NSViewController for every request,
+ * including separate previews and displays. Host consumes that retain using
+ * takeRetainedValue(). Never share controllers across requests. SwiftUI content
+ * can be supplied in an NSHostingController; do not return a SwiftUI View value
+ * or a bare NSView pointer.
+ *
+ * widget_id identifies a currently published widget. context_json is borrowed,
+ * NUL-terminated UTF-8 JSON; both strings are valid only for this call. Copy any
+ * needed values. Decode/validate context and ignore unknown fields.
+ *
+ * {"variantID":"compact","purpose":"lockScreen","displayID":"display-uuid",
+ *  "contentSize":{"width":220,"height":100}}
+ *
+ * All context fields are required. variantID identifies a currently published
+ * variant of widget_id. purpose is "preview" or "lockScreen"; it is context,
+ * not a security boundary. displayID is the target display UUID string, or null
+ * for an unassigned preview; lockScreen requests have a target display UUID.
+ * contentSize contains finite positive width/height matching that variant's
+ * published total footprint in AppKit points. No position or preview scale is
+ * supplied. A scaled preview still lays out at the full published dimensions.
+ *
+ * Provider creates the complete UI, including optional appearance-helper
+ * composition, and owns layout, styling and live content updates. Host owns
+ * mounting, placement, display targeting, bounds, clipping and presentation
+ * eligibility. Preferred/intrinsic size cannot enlarge the footprint. Actual
+ * lock-screen mounts are passive; preview context does not grant control over
+ * the host arrangement canvas.
+ *
+ * NULL produces a host-owned unavailable placeholder in preview; on the lock
+ * screen it suppresses that mount without an empty background panel. Keep the
+ * saved placement and do not automatically fall back to another variant.
+ *
+ * Host may recreate controllers when variant, purpose, target display or
+ * dimensions change. Title-only changes should preserve controller identity;
+ * ordinary content updates use provider models without republishing. Keep
+ * durable state outside the controller so recreation does not lose it.
+ * Controllers retain required models independently of instance and must remain
+ * safe through removal/provider teardown, following the base ABI lifetime rules.
+ */
+void *bn_extension_lock_screen_widget_view_v1(void *instance, const char *widget_id,
+                                            const char *context_json);
 
 #ifdef __cplusplus
 }

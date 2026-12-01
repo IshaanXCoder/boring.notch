@@ -49,9 +49,9 @@ com.example.focus.bnplugin/
 
 `activation` is `always` (default) or `lockScreen`. It controls routine media snapshot delivery; initial snapshots and lifecycle events are still sent. `capabilities` is optional for existing v1 extensions. `liveActivities` requires the two activity exports below. Unknown capabilities are ignored for forward compatibility; incompatible `apiVersion` values fail validation.
 
-## Standalone lock-screen widget publication (contract only)
+## Standalone lock-screen widgets (contract only)
 
-**Not yet implemented.** The publication contract below is agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. Native controller creation, appearance helpers, Settings and secure presentation are separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+**Not yet implemented.** The publication and native controller factory contracts below are agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. Appearance helpers, Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
 
 Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
 
@@ -107,6 +107,57 @@ The host validates the entire snapshot before accepting any part of it:
 - A later valid publication restores offering availability.
 
 This defines the offering catalogue, not secure mount creation or removal timing. Publication alone does not provide rendering support.
+
+### Native controller factory
+
+Providers declaring `"lockScreenWidgets"` must export both the publication function above and this factory:
+
+```c
+void *bn_extension_lock_screen_widget_view_v1(
+    void *instance,
+    const char *widget_id,
+    const char *context_json
+);
+```
+
+The provider creates the complete native widget UI and returns a pointer to an `NSViewController`, not a bare `NSView` or SwiftUI `View` value. SwiftUI providers can use an `NSHostingController`. Optional appearance-helper composition happens inside the provider's UI; there is no mandatory host styling wrapper.
+
+Example factory context:
+
+```json
+{
+  "variantID": "compact",
+  "purpose": "lockScreen",
+  "displayID": "display-uuid",
+  "contentSize": {"width": 220, "height": 100}
+}
+```
+
+| Required context field | Meaning |
+| --- | --- |
+| `variantID` | ID of a currently published variant of the requested widget |
+| `purpose` | `"preview"` or `"lockScreen"`; context, not a security boundary |
+| `displayID` | Target display UUID string; null for an unassigned preview; lock-screen requests have a target display UUID |
+| `contentSize` | Finite positive `width` and `height` matching the selected variant's published footprint in AppKit points |
+
+`widget_id` identifies a currently published widget. Providers decode and validate context, ignoring unknown fields. No position or preview scale is supplied. For example, a 220 × 100 widget shown at 25% canvas scale still receives 220 × 100 layout bounds, not 55 × 25.
+
+#### Ownership and lifetime
+
+- All factory calls occur on the main thread.
+- `widget_id` and the NUL-terminated UTF-8 `context_json` are borrowed for the call. Copy any values needed afterward.
+- Every successful request returns a **fresh +1 retained controller**. The host consumes that retain using `takeRetainedValue()`.
+- Never share controllers between requests, previews or displays. Separate controllers can share a provider-owned model.
+- Controllers retain their required models independently of the extension instance and remain safe through removal and provider teardown, following the base ABI lifetime rules.
+- Keep durable state outside controllers so recreation does not lose it.
+
+The provider owns content layout, styling, optional background composition and live content updates. The host owns mounting, placement, display targeting, fixed bounds, clipping and presentation eligibility. Preferred or intrinsic size cannot enlarge the published footprint. Actual lock-screen mounts are passive; preview context does not grant control over the host's arrangement canvas.
+
+#### Unavailable content and recreation
+
+A NULL factory result produces a host-owned unavailable-content placeholder in preview. On the actual lock screen, it suppresses that mount without displaying an empty background panel. Preserve the saved placement and do not automatically fall back to another variant.
+
+The host may recreate controllers when variant, purpose, target display or dimensions change. Title-only publication changes should preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
 
 ## Publisher verification and updates
 
