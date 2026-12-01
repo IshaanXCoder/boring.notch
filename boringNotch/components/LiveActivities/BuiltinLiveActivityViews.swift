@@ -133,11 +133,14 @@ struct BuiltinBatteryTrailing: View {
 }
 
 struct BuiltinOSDLeading: View {
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var coordinator: BoringViewCoordinator
+    let displayID: String
     let context: LiveActivityViewContext
 
+    var state: SneakPeekState { coordinator.sneakPeekState(for: displayID) }
+
     var body: some View {
-        let state = coordinator.sneakPeekState(for: context.displayID)
+        let state = state
         InlineOSDLeading(
             type: state.type, value: state.value, icon: state.icon, accent: state.accent,
             width: min(context.maximumSideWidth, max(0, 100 - (context.isHovered ? 0 : 12) + context.gestureProgress / 2)),
@@ -147,11 +150,14 @@ struct BuiltinOSDLeading: View {
 }
 
 struct BuiltinOSDTrailing: View {
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var coordinator: BoringViewCoordinator
+    let displayID: String
     let context: LiveActivityViewContext
 
+    var binding: Binding<SneakPeekState> { coordinator.binding(for: displayID) }
+
     var body: some View {
-        let binding = coordinator.binding(for: context.displayID)
+        let binding = binding
         InlineOSDTrailing(
             type: binding.wrappedValue.type, value: binding.value, accent: binding.wrappedValue.accent,
             width: min(context.maximumSideWidth, max(0, 100 - (context.isHovered ? 0 : 12) + context.gestureProgress / 2)),

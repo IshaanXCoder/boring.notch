@@ -230,6 +230,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
     }()
+    private lazy var osdActivitySource: OSDActivitySource = {
+        let coordinator = BoringViewCoordinator.shared
+        return OSDActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                coordinator.$sneakPeekStates.map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.inlineOSD).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                OSDActivityInputs(
+                    modelIdentity: ObjectIdentifier(coordinator), inlineEnabled: Defaults[.inlineOSD],
+                    states: coordinator.sneakPeekStates.mapValues { (show: $0.show, type: $0.type) }
+                )
+            },
+            content: { displayID, descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: { BuiltinOSDLeading(coordinator: coordinator, displayID: displayID, context: $0) },
+                    trailing: { BuiltinOSDTrailing(coordinator: coordinator, displayID: displayID, context: $0) }
+                )
+            }
+        )
+    }()
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -280,6 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notificationActivitySource.stop()
             musicActivitySource.stop()
             batteryActivitySource.stop()
+            osdActivitySource.stop()
             BuiltinLiveActivitySource.shared.stop()
             MusicManager.shared.destroy()
             windowManager.cleanup()
@@ -315,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notificationActivitySource.start()
         musicActivitySource.start()
         batteryActivitySource.start()
+        osdActivitySource.start()
         ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
             let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
             // Match BoringViewModel's effective closed-notch fullscreen gate,

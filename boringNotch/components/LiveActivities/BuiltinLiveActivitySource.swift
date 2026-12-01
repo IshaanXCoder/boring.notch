@@ -9,9 +9,6 @@ enum BuiltinLiveActivityID {
     static let music = LiveActivityID(namespace: "boringnotch", name: "music")
     static let battery = LiveActivityID(namespace: "boringnotch", name: "battery")
     static let face = LiveActivityID(namespace: "boringnotch", name: "face")
-    static func osd(on displayID: String) -> LiveActivityID {
-        LiveActivityID(namespace: "boringnotch", name: "osd.\(displayID)")
-    }
 }
 
 /// Adapts existing feature state to the same registration boundary available to
@@ -83,19 +80,6 @@ final class BuiltinLiveActivitySource {
 
     private func activities() -> [AnyNotchLiveActivity] {
         var activities: [AnyNotchLiveActivity] = []
-        if Defaults[.inlineOSD] {
-            for (displayID, state) in coordinator.sneakPeekStates.sorted(by: { $0.key < $1.key })
-                where state.show && state.type != .music && state.type != .battery {
-                activities.append(AnyNotchLiveActivity(
-                    descriptor: LiveActivityDescriptor(
-                        id: BuiltinLiveActivityID.osd(on: displayID), priority: 200,
-                        presentation: .interrupt, displayScope: .displays([displayID]), participatesInCycling: false
-                    ),
-                    leading: { BuiltinOSDLeading(context: $0) },
-                    trailing: { BuiltinOSDTrailing(context: $0) }
-                ))
-            }
-        }
         if !coordinator.expandingView.show, !music.isPlaying, music.isPlayerIdle, Defaults[.showNotHumanFace] {
             activities.append(AnyNotchLiveActivity(
                 descriptor: LiveActivityDescriptor(id: BuiltinLiveActivityID.face, priority: -100, presentation: .background, participatesInCycling: false),
