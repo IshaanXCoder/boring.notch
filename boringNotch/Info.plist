@@ -8,6 +8,8 @@
 	<string>Boring Notch</string>
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Boring Notch shows connection notices for Bluetooth devices paired with this Mac. No device discovery or connections are performed.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>boring.notch analyzes audio from your music app to draw a real-time waveform in the notch. Audio is processed locally and never leaves your Mac.</string>
 	<key>BNUpdateChannel</key>

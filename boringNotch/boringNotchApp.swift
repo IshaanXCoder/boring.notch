@@ -281,6 +281,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
     }()
+    private lazy var bluetoothActivitySource = BluetoothActivitySource(
+        center: .shared,
+        changes: BluetoothNoticeManager.shared.changes.eraseToAnyPublisher(),
+        inputs: {
+            let manager = BluetoothNoticeManager.shared
+            return BluetoothActivityInputs(notice: manager.notice, eligibleDisplays: manager.eligibleDisplays)
+        }
+    )
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -333,6 +341,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             batteryActivitySource.stop()
             osdActivitySource.stop()
             faceActivitySource.stop()
+            bluetoothActivitySource.stop()
+            BluetoothNoticeManager.shared.stop()
             MusicManager.shared.destroy()
             windowManager.cleanup()
         }
@@ -350,12 +360,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func onScreenLocked(_ notification: Notification) {
+        BluetoothNoticeManager.shared.setLocked(true)
         ExtensionManager.shared.setScreenLocked(true)
         windowManager.screenLocked()
     }
 
     @MainActor
     func onScreenUnlocked(_ notification: Notification) {
+        BluetoothNoticeManager.shared.setLocked(false)
         ExtensionManager.shared.setScreenLocked(false) {
             windowManager.screenUnlocked()
         }
@@ -368,6 +380,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         batteryActivitySource.start()
         osdActivitySource.start()
         faceActivitySource.start()
+        BluetoothNoticeManager.shared.displayIDs = { [weak self] in
+            let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
+            return hosted.subtracting(FullscreenMediaDetector.shared.fullscreenDisplayIDs)
+        }
+        BluetoothNoticeManager.shared.start()
+        bluetoothActivitySource.start()
         ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
             let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
             // Match BoringViewModel's effective closed-notch fullscreen gate,
@@ -380,10 +398,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowManager.onDesktopTargetsChanged = { [weak self] in
             BoringViewCoordinator.shared.updatePeekDisplays(self?.windowManager.hostedDesktopDisplayIDs ?? [])
             ExtensionManager.shared.sneakPeekEligibilityDidChange()
+            BluetoothNoticeManager.shared.eligibilityDidChange()
         }
         FullscreenMediaDetector.shared.$fullscreenStatus
             .receive(on: DispatchQueue.main)
             .sink { _ in ExtensionManager.shared.sneakPeekEligibilityDidChange() }
+            .store(in: &peekPolicySubscriptions)
+        FullscreenMediaDetector.shared.$fullscreenDisplayIDs
+            .receive(on: DispatchQueue.main)
+            .sink { _ in BluetoothNoticeManager.shared.eligibilityDidChange() }
             .store(in: &peekPolicySubscriptions)
         Defaults.publisher(.hideNotchOption)
             .receive(on: DispatchQueue.main)

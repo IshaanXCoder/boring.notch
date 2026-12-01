@@ -3745,6 +3745,9 @@
         }
       }
     },
+    "Bluetooth" : {
+
+    },
     "Boring Notch" : {
       "localizations" : {
         "cs" : {
@@ -20481,6 +20484,9 @@
     "Notch tabs" : {
 
     },
+    "Notices are limited to devices paired with this Mac. Enabling notices requests Bluetooth access; no device discovery or connections are performed." : {
+
+    },
     "Notifications" : {
       "localizations" : {
         "de" : {
@@ -26613,6 +26619,9 @@
           }
         }
       }
+    },
+    "Show Bluetooth connection notices" : {
+
     },
     "Show calendar" : {
       "localizations" : {
