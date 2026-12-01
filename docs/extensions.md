@@ -51,7 +51,7 @@ com.example.focus.bnplugin/
 
 ## Standalone lock-screen widgets (contract only)
 
-**Not yet implemented.** The publication and native controller factory contracts below are agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. The appearance context and snapshot behavior are agreed below; its detailed schema and helper interface remain unfinished. Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+**Not yet implemented.** The publication and native controller factory contracts below are agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. The appearance data and lifecycle contracts are defined below; the optional Swift convenience helper remains deferred. Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
 
 Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
 
@@ -130,11 +130,12 @@ Example factory context:
   "purpose": "lockScreen",
   "displayID": "display-uuid",
   "contentSize": {"width": 220, "height": 100},
-  "appearance": {}
+  "appearance": {
+    "material": "blur",
+    "tint": {"red": 0.2, "green": 0.4, "blue": 0.8, "alpha": 0.3}
+  }
 }
 ```
-
-`appearance` is shown as a placeholder object because its fields are not yet frozen; this is a schematic context example, not a complete appearance payload.
 
 | Required context field | Meaning |
 | --- | --- |
@@ -142,7 +143,7 @@ Example factory context:
 | `purpose` | `"preview"` or `"lockScreen"`; context, not a security boundary |
 | `displayID` | Target display UUID string; null for an unassigned preview; lock-screen requests have a target display UUID |
 | `contentSize` | Finite positive `width` and `height` matching the selected variant's published footprint in AppKit points |
-| `appearance` | Object containing host-resolved user background preferences for this mount; detailed schema pending |
+| `appearance` | Object containing host-resolved user background preferences for this mount, as defined below |
 
 `widget_id` identifies a currently published widget. Providers decode and validate context, ignoring unknown fields. No position or preview scale is supplied. For example, a 220 × 100 widget shown at 25% canvas scale still receives 220 × 100 layout bounds, not 55 × 25.
 
@@ -163,11 +164,13 @@ A NULL factory result produces a host-owned unavailable-content placeholder in p
 
 The host may recreate controllers when variant, purpose, target display or dimensions change. Title-only publication changes should preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
 
-### Optional appearance composition (partial contract)
+### Optional appearance composition
 
 The host supplies resolved appearance preferences in the factory context's `appearance` object. Providers do not need to know whether those preferences originated from global or per-placement Settings. Preview and actual lock-screen requests use the same appearance schema.
 
-The provider constructs its complete widget UI. An optional provider-side Swift helper constructs a composable background from the appearance data, usable in `.background { ... }` or a `ZStack`. The helper is compiled into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance.
+Appearance requires `material`, either `"blur"` or `"glass"`, and a `tint` object with `red`, `green`, `blue` and `alpha`. All four tint components are finite numbers from 0 to 1; RGB components use sRGB. Alpha controls the background tint layer, not the material opacity or widget content opacity. Corner treatment is entirely provider-owned.
+
+The provider constructs its complete widget UI. An optional provider-side Swift helper can construct a composable background from the appearance data, usable in `.background { ... }` or a `ZStack`. Such a helper would be compiled into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance.
 
 Appearance is a snapshot for that factory request:
 
@@ -175,9 +178,34 @@ Appearance is a snapshot for that factory request:
 - Version 1 has no appearance subscriptions or update callbacks.
 - Later lifecycle work defines when changed preferences recreate mounts; no recreation timing is specified here.
 
-In phase 3, the host will resolve OS availability before supplying appearance: when glass is unsupported, it passes a blur treatment instead. The helper does not need to select that OS fallback itself. These are descriptive treatment names, not yet frozen wire enum values. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
+In phase 3, the host will resolve OS availability before supplying appearance: when glass is unsupported, it passes a blur treatment instead. The helper does not need to select that OS fallback itself. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
 
-**Still unresolved:** exact material fields and values, tint representation, corner treatment, and the Swift helper signature. This partial contract does not implement the helper or promise secure-window compatibility for a material.
+The optional Swift helper's signature and implementation are deferred convenience work, not a prerequisite for completing the ABI definitions. This contract does not implement the helper or promise secure-window compatibility for a material.
+
+### Publication changes and provider lifecycle
+
+After changing published offerings, notify the host with:
+
+```c
+command(context, "lockScreenWidgets.changed", 0);
+```
+
+The host defers reconciliation until the current extension call returns and coalesces repeated notifications. It reads the latest snapshot, not every intermediate publication. An initial snapshot is read when an enabled provider becomes available; commands during `create` are neither needed nor supported.
+
+Only notifications associated with the active provider instance's command context are authorized. Pending reconciliation from old, disabled or destroyed instances must not modify the current catalogue.
+
+Empty or invalid publication withdraws offerings under the acceptance rules above. Disabling or removing a provider also removes its offerings from the available catalogue, while retaining saved placements. Re-enabling creates a fresh instance and reads its current publication.
+
+Saved placement identity is **provider ID + widget ID**; the selected variant belongs to that placement. If the saved widget or selected variant is no longer published:
+
+- Preserve the saved configuration.
+- Mark it unavailable in Settings and suppress its actual mount.
+- Do not silently substitute another widget or variant.
+- If the saved widget and variant return, the placement becomes eligible again, subject to normal presentation gates.
+
+Unavailable offerings cannot supply new mounts. Provider-owned UI must be detached before instance destruction. Exact secure-mount cleanup timing remains phase-3 implementation work, without changing this teardown ordering. Controllers and their retained models must remain safe through teardown under the base ABI rules; removal does not cancel arbitrary provider tasks for them.
+
+Title-only changes preserve controller identity; variant, dimensions, display or purpose changes may recreate controllers as described above. Ordinary live content updates use provider models without publication notifications. Separate mounts have separate controllers and may share durable provider state.
 
 ## Publisher verification and updates
 

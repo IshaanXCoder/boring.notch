@@ -257,6 +257,26 @@ void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
  * Never partially accept a snapshot or retain its previous catalogue after
  * rejection. Withdrawal/rejection does not delete saved placements. A later
  * valid publication restores offering availability.
+ *
+ * Notify changes with command(context, "lockScreenWidgets.changed", 0).
+ * Host defers reconciliation until the current extension call returns and
+ * coalesces notifications, reading the latest snapshot rather than every
+ * intermediate publication. Host reads an initial snapshot when an enabled
+ * provider becomes available; no command during create is needed or supported.
+ * Only callbacks from the active instance's command context are authorized.
+ * Pending work from old, disabled or destroyed instances must not change the
+ * current catalogue.
+ *
+ * Disable/removal withdraws offerings; re-enable creates a fresh instance and
+ * reads its current publication. Saved placements survive withdrawal, invalid
+ * publication, disablement and removal. Their identity is provider ID + widget
+ * ID; selected variant belongs to that placement. If a saved widget or selected
+ * variant is missing, mark it unavailable in Settings and suppress its mount.
+ * Never silently substitute another widget/variant. It becomes eligible again
+ * if its saved identity returns, subject to presentation gates.
+ * Unavailable offerings cannot supply new mounts. Detach provider-owned UI
+ * before destroying its instance. Exact secure-mount cleanup timing remains
+ * phase-3 implementation work; this does not relax the teardown ordering.
  */
 const char *bn_extension_lock_screen_widgets_v1(void *instance);
 
@@ -272,9 +292,9 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * needed values. Decode/validate context and ignore unknown fields.
  *
  * {"variantID":"compact","purpose":"lockScreen","displayID":"display-uuid",
- *  "contentSize":{"width":220,"height":100},"appearance":{}}
+ *  "contentSize":{"width":220,"height":100},"appearance":{"material":"blur",
+ *  "tint":{"red":0.2,"green":0.4,"blue":0.8,"alpha":0.3}}}
  *
- * appearance above is a placeholder: its fields are not yet frozen; see below.
  * All context fields are required. variantID identifies a currently published
  * variant of widget_id. purpose is "preview" or "lockScreen"; it is context,
  * not a security boundary. displayID is the target display UUID string, or null
@@ -284,8 +304,10 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * supplied. A scaled preview still lays out at the full published dimensions.
  *
  * appearance is an object containing host-resolved user background preferences
- * for this mount, using the same schema for preview and lockScreen. Its exact
- * material/tint fields, supported values and corner treatment remain undefined.
+ * for this mount, using the same schema for preview and lockScreen. It requires
+ * material ("blur" or "glass") and tint (red, green, blue and alpha). Tint values
+ * are finite numbers in 0...1; RGB uses sRGB. Alpha affects background tint,
+ * not material or content opacity. Corner treatment is provider-owned.
  * It is a snapshot: copy/decode during the factory call. No appearance update
  * callbacks or subscriptions are part of v1. Later lifecycle work defines when
  * preference changes recreate mounts.
@@ -293,11 +315,12 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * data for .background {} or a ZStack. Helper use is optional; providers can
  * ignore appearance and supply their own styling. No SwiftUI value crosses the
  * C ABI, no host appearance accessor is required, and no mandatory host wrapper
- * is applied. Helper signature/implementation remain separate definition work.
+ * is applied. A Swift convenience helper's signature/implementation is deferred
+ * and is not required to complete the ABI definitions.
  * In phase 3 the host resolves OS availability before supplying appearance,
- * passing blur rather than glass on unsupported systems; these treatment names
- * are descriptive here, not frozen enum values. Secure-window material behavior
- * still requires physical verification; OS availability alone is insufficient.
+ * passing "blur" rather than "glass" on unsupported systems. Secure-window
+ * material behavior still requires physical verification; OS availability alone
+ * is insufficient.
  *
  * Provider creates the complete UI, including optional appearance-helper
  * composition, and owns layout, styling and live content updates. Host owns
