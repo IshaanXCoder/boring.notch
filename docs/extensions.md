@@ -49,6 +49,65 @@ com.example.focus.bnplugin/
 
 `activation` is `always` (default) or `lockScreen`. It controls routine media snapshot delivery; initial snapshots and lifecycle events are still sent. `capabilities` is optional for existing v1 extensions. `liveActivities` requires the two activity exports below. Unknown capabilities are ignored for forward compatibility; incompatible `apiVersion` values fail validation.
 
+## Standalone lock-screen widget publication (contract only)
+
+**Not yet implemented.** The publication contract below is agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. Native controller creation, appearance helpers, Settings and secure presentation are separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+
+Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
+
+The publication export is:
+
+```c
+const char *bn_extension_lock_screen_widgets_v1(void *instance);
+```
+
+It returns borrowed, NUL-terminated UTF-8 JSON. The host copies it before the next extension call. The existing main-thread-only ABI convention applies.
+
+```json
+{
+  "lockScreenWidgets": [
+    {
+      "id": "focus-timer",
+      "title": "Focus Timer",
+      "variants": [
+        {"id": "compact", "title": "Compact", "width": 220, "height": 100},
+        {"id": "expanded", "title": "Expanded", "width": 360, "height": 180}
+      ]
+    }
+  ]
+}
+```
+
+| Boundary | Rule |
+| --- | --- |
+| Snapshot | At most 65,536 UTF-8 bytes, excluding the terminating NUL |
+| `lockScreenWidgets` | Required array containing 0–4 widgets |
+| Widget fields | Required `id`, `title` and `variants` |
+| `variants` | Required array containing 1–4 variants, including for single-size widgets |
+| Variant fields | Required `id`, `title`, `width` and `height` |
+| Widget and variant IDs | Strings matching `[A-Za-z0-9][A-Za-z0-9._-]*`, at most 100 UTF-8 bytes |
+| ID uniqueness | Widget IDs unique within the provider; variant IDs unique within their widget |
+| Widget and variant titles | Nonblank strings, at most 64 UTF-8 bytes |
+| Width | Finite number, greater than zero and at most 480 |
+| Height | Finite number, greater than zero and at most 280 |
+| Unknown fields | Ignored for forward compatibility |
+
+Dimensions are AppKit points; fractional values are allowed. They describe the total widget footprint, including provider background and padding. Title limits count UTF-8 bytes, not characters. IDs remain stable across title changes; the host namespaces widgets by provider identity plus widget ID. Different widgets may reuse a variant ID such as `compact`.
+
+Placement coordinates, selected variant, display targeting, enabled state and user appearance preferences are host-owned configuration, not provider publication fields.
+
+### Publication acceptance and rejection
+
+The host validates the entire snapshot before accepting any part of it:
+
+- A valid snapshot atomically replaces that provider's accepted offerings.
+- `{"lockScreenWidgets":[]}` is valid intentional withdrawal of all offerings.
+- NULL, malformed or oversized JSON, missing required fields, duplicate IDs, or invalid values reject the entire publication and withdraw that provider's current offerings. Report a validation diagnostic; do not partially accept entries or retain the previous catalogue.
+- Withdrawal or rejection never deletes saved placements.
+- A later valid publication restores offering availability.
+
+This defines the offering catalogue, not secure mount creation or removal timing. Publication alone does not provide rendering support.
+
 ## Publisher verification and updates
 
 Production bundles require a valid **Developer ID Application** signature and notarization from their own publisher. They do not need the Boring Notch Team ID or a maintainer-issued key. Sign the finished bundle, submit the distribution to Apple's notarization service, and test the ZIP on a clean Mac before distribution. This repository's unsigned app builds and ad-hoc smoke test do not validate production notarization.

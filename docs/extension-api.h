@@ -218,6 +218,48 @@ void *bn_extension_tab_view_v1(void *instance, const char *tab_id,
 void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
                               const char *context_json);
 
+/* Standalone lock-screen widget publication contract (not yet implemented).
+ * Separate from collapsed lock-screen activities, sneak peeks and tabs.
+ * apiVersion remains 1. Supporting hosts advertise lockScreenWidgetVersion: 1
+ * in update JSON; providers must check that advertisement before relying on
+ * support. The current host does not advertise or implement this capability.
+ * Publication is required when manifest capabilities includes
+ * "lockScreenWidgets". The native view factory is defined separately; this
+ * publication contract alone does not provide rendering support.
+ *
+ * Borrowed NUL-terminated UTF-8 JSON, at most 65,536 bytes excluding NUL.
+ * Host copies before its next extension call. All calls are main-thread only.
+ *
+ * {"lockScreenWidgets":[{"id":"focus-timer","title":"Focus Timer",
+ *   "variants":[{"id":"compact","title":"Compact",
+ *     "width":220,"height":100}]}]}
+ *
+ * lockScreenWidgets is required and contains 0...4 widgets. Each widget requires
+ * id, title and variants; variants contains 1...4 entries, even for a widget
+ * with one size. Each variant requires id, title, width and height.
+ * Widget and variant IDs match [A-Za-z0-9][A-Za-z0-9._-]* and are at most
+ * 100 UTF-8 bytes. Widget IDs are unique within the provider; variant IDs are
+ * unique within their widget. Keep IDs stable across title changes. The host
+ * namespaces widget IDs with the provider identity.
+ * Widget and variant titles are nonblank and at most 64 UTF-8 bytes.
+ * Dimensions are finite numbers in AppKit points: 0 < width <= 480 and
+ * 0 < height <= 280. Fractional points are allowed. Dimensions describe the
+ * total footprint, including provider background and padding.
+ * Unknown fields are ignored. Publication does not specify placement,
+ * selected variant, display targeting, enabled state or user appearance;
+ * these belong to the host.
+ *
+ * Validate the entire publication atomically. A valid snapshot replaces this
+ * provider's accepted offerings. {"lockScreenWidgets":[]} intentionally
+ * withdraws all offerings. NULL, malformed/oversized JSON, missing required
+ * fields, duplicate IDs or invalid values reject the entire snapshot and
+ * withdraw this provider's current offerings, with a validation diagnostic.
+ * Never partially accept a snapshot or retain its previous catalogue after
+ * rejection. Withdrawal/rejection does not delete saved placements. A later
+ * valid publication restores offering availability.
+ */
+const char *bn_extension_lock_screen_widgets_v1(void *instance);
+
 #ifdef __cplusplus
 }
 #endif
