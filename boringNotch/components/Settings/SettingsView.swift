@@ -23,6 +23,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case battery
     case osd
     case notifications
+    case bluetooth
     case shortcuts
     case extensions
     case about
@@ -46,6 +47,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .battery: "Battery"
         case .osd: "OSD"
         case .notifications: "Notifications"
+        case .bluetooth: "Bluetooth"
         case .shortcuts: "Shortcuts"
         case .extensions: "Extensions"
         case .about: "About"
@@ -64,6 +66,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .battery: .system("battery.100.bolt")
         case .osd: .system("dial.medium.fill")
         case .notifications: .system("bell.badge")
+        case .bluetooth: .system("antenna.radiowaves.left.and.right")
         case .shortcuts: .system("keyboard")
         case .extensions: .system("puzzlepiece.extension")
         case .about: .system("info.circle")
@@ -113,6 +116,8 @@ struct SettingsView: View {
                     OSDSettings()
                 case .battery:
                     BatterySettingsView()
+                case .bluetooth:
+                    BluetoothSettingsView()
                 case .shelf:
                     ShelfSettingsView()
                 case .mirror:

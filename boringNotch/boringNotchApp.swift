@@ -138,6 +138,157 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var quickShareService = QuickShareService.shared
     var closeNotchTask: Task<Void, Never>?
     private lazy var windowManager = NotchWindowManager(camera: camera)
+    private lazy var notificationActivitySource = NotificationActivitySource(
+        center: .shared,
+        notifications: SystemNotificationManager.shared.$activeNotification.eraseToAnyPublisher(),
+        content: { notification, descriptor in
+            AnyNotchLiveActivity(
+                descriptor: descriptor,
+                leading: { BuiltinNotificationLeading(notification: notification, context: $0) },
+                trailing: { NotificationActivityIndicator(itemSize: max(0, $0.height - 12)) }
+            )
+        }
+    )
+    private lazy var musicActivitySource: MusicActivitySource = {
+        let music = MusicManager.shared
+        let coordinator = BoringViewCoordinator.shared
+        return MusicActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                music.$isPlaying.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                music.$isPlayerIdle.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                coordinator.$expandingView.map { $0.show && $0.type == .music }
+                    .removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.sneakPeekStyles).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.coloredSpectrogram).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.cornerRadiusScaling).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                MusicActivityInputs(
+                    modelIdentity: ObjectIdentifier(music),
+                    isPlaying: music.isPlaying,
+                    isPlayerIdle: music.isPlayerIdle,
+                    musicEnabled: MusicActivitySource.musicEnabled(),
+                    presentation: MusicActivityPresentation(
+                        showsPeek: coordinator.expandingView.show && coordinator.expandingView.type == .music
+                            && Defaults[.sneakPeekStyles] == .inline,
+                        coloredSpectrogram: Defaults[.coloredSpectrogram],
+                        cornerRadiusScaling: Defaults[.cornerRadiusScaling]
+                    )
+                )
+            },
+            content: { presentation, descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: {
+                        BuiltinMusicLeading(music: music, showsPeek: presentation.showsPeek,
+                                            coloredSpectrogram: presentation.coloredSpectrogram,
+                                            cornerRadiusScaling: presentation.cornerRadiusScaling, context: $0)
+                    },
+                    trailing: {
+                        BuiltinMusicTrailing(music: music, showsPeek: presentation.showsPeek,
+                                             coloredSpectrogram: presentation.coloredSpectrogram, context: $0)
+                    }
+                )
+            }
+        )
+    }()
+    private lazy var batteryActivitySource: BatteryActivitySource = {
+        let battery = BatteryStatusViewModel.shared
+        let coordinator = BoringViewCoordinator.shared
+        return BatteryActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                coordinator.$expandingView.map { $0.show && $0.type == .battery }
+                    .removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                battery.$lastStatus.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showPowerStatusNotifications).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showBatteryPercentage).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showChargingWattage).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                BatteryActivityInputs(
+                    modelIdentity: ObjectIdentifier(battery),
+                    showsBatteryExpansion: coordinator.expandingView.show && coordinator.expandingView.type == .battery,
+                    notificationsEnabled: Defaults[.showPowerStatusNotifications],
+                    presentation: BatteryActivityPresentation(
+                        status: battery.lastStatus, statusText: battery.statusText,
+                        showPercentage: Defaults[.showBatteryPercentage],
+                        showWattage: Defaults[.showChargingWattage]
+                    )
+                )
+            },
+            content: { presentation, descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: { _ in BuiltinBatteryLeading(statusText: presentation.statusText) },
+                    trailing: { _ in
+                        BuiltinBatteryTrailing(battery: battery, showPercentage: presentation.showPercentage,
+                                               showWattage: presentation.showWattage)
+                    }
+                )
+            }
+        )
+    }()
+    private lazy var osdActivitySource: OSDActivitySource = {
+        let coordinator = BoringViewCoordinator.shared
+        return OSDActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                coordinator.$sneakPeekStates.map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.inlineOSD).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                OSDActivityInputs(
+                    modelIdentity: ObjectIdentifier(coordinator), inlineEnabled: Defaults[.inlineOSD],
+                    states: coordinator.sneakPeekStates.mapValues { (show: $0.show, type: $0.type) }
+                )
+            },
+            content: { displayID, descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: { BuiltinOSDLeading(coordinator: coordinator, displayID: displayID, context: $0) },
+                    trailing: { BuiltinOSDTrailing(coordinator: coordinator, displayID: displayID, context: $0) }
+                )
+            }
+        )
+    }()
+    private lazy var faceActivitySource: FaceActivitySource = {
+        let coordinator = BoringViewCoordinator.shared
+        let music = MusicManager.shared
+        return FaceActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                coordinator.$expandingView.map(\.show).removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                music.$isPlaying.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                music.$isPlayerIdle.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showNotHumanFace).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                FaceActivityInputs(showsExpansion: coordinator.expandingView.show,
+                                   isPlaying: music.isPlaying, isPlayerIdle: music.isPlayerIdle,
+                                   faceEnabled: Defaults[.showNotHumanFace])
+            },
+            content: { descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: { _ in EmptyView() },
+                    trailing: { context in
+                        let scale = min(1, context.height / 30)
+                        AnimatedFace(height: 24 * scale, width: 30 * scale)
+                    }
+                )
+            }
+        )
+    }()
+    private lazy var bluetoothActivitySource = BluetoothActivitySource(
+        center: .shared,
+        changes: BluetoothNoticeManager.shared.changes.eraseToAnyPublisher(),
+        inputs: {
+            let manager = BluetoothNoticeManager.shared
+            return BluetoothActivityInputs(notice: manager.notice, eligibleDisplays: manager.eligibleDisplays)
+        }
+    )
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -185,7 +336,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             peekPolicySubscriptions.removeAll()
             windowManager.onDesktopTargetsChanged = nil
             ExtensionManager.shared.stop()
-            BuiltinLiveActivitySource.shared.stop()
+            notificationActivitySource.stop()
+            musicActivitySource.stop()
+            batteryActivitySource.stop()
+            osdActivitySource.stop()
+            faceActivitySource.stop()
+            bluetoothActivitySource.stop()
+            BluetoothNoticeManager.shared.stop()
             MusicManager.shared.destroy()
             windowManager.cleanup()
         }
@@ -203,12 +360,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func onScreenLocked(_ notification: Notification) {
+        BluetoothNoticeManager.shared.setLocked(true)
         ExtensionManager.shared.setScreenLocked(true)
         windowManager.screenLocked()
     }
 
     @MainActor
     func onScreenUnlocked(_ notification: Notification) {
+        BluetoothNoticeManager.shared.setLocked(false)
         ExtensionManager.shared.setScreenLocked(false) {
             windowManager.screenUnlocked()
         }
@@ -216,7 +375,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsWindowController.shared.setCamera(camera)
-        BuiltinLiveActivitySource.shared.start()
+        notificationActivitySource.start()
+        musicActivitySource.start()
+        batteryActivitySource.start()
+        osdActivitySource.start()
+        faceActivitySource.start()
+        BluetoothNoticeManager.shared.displayIDs = { [weak self] in
+            let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
+            return hosted.subtracting(FullscreenMediaDetector.shared.fullscreenDisplayIDs)
+        }
+        BluetoothNoticeManager.shared.start()
+        bluetoothActivitySource.start()
         ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
             let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
             // Match BoringViewModel's effective closed-notch fullscreen gate,
@@ -229,10 +398,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowManager.onDesktopTargetsChanged = { [weak self] in
             BoringViewCoordinator.shared.updatePeekDisplays(self?.windowManager.hostedDesktopDisplayIDs ?? [])
             ExtensionManager.shared.sneakPeekEligibilityDidChange()
+            BluetoothNoticeManager.shared.eligibilityDidChange()
         }
         FullscreenMediaDetector.shared.$fullscreenStatus
             .receive(on: DispatchQueue.main)
             .sink { _ in ExtensionManager.shared.sneakPeekEligibilityDidChange() }
+            .store(in: &peekPolicySubscriptions)
+        FullscreenMediaDetector.shared.$fullscreenDisplayIDs
+            .receive(on: DispatchQueue.main)
+            .sink { _ in BluetoothNoticeManager.shared.eligibilityDidChange() }
             .store(in: &peekPolicySubscriptions)
         Defaults.publisher(.hideNotchOption)
             .receive(on: DispatchQueue.main)

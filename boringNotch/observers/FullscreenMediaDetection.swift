@@ -15,6 +15,9 @@ final class FullscreenMediaDetector: ObservableObject {
     static let shared = FullscreenMediaDetector()
 
     @Published var fullscreenStatus: [String: Bool] = [:]
+    // Unfiltered display policy for interrupts that must never show in fullscreen.
+    // Keep the existing now-playing preference behavior for all prior consumers.
+    @Published private(set) var fullscreenDisplayIDs: Set<String> = []
 
     private var monitorTask: Task<Void, Never>?
 
@@ -50,6 +53,7 @@ final class FullscreenMediaDetector: ObservableObject {
             }
         }
 
+        self.fullscreenDisplayIDs = Set(spaces.compactMap(\.screenUUID))
         self.fullscreenStatus = newStatus
     }
 }

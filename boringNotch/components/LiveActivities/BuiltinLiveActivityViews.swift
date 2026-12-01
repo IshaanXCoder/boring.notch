@@ -28,19 +28,15 @@ private struct ActivityAlbumArtMatch: ViewModifier {
 }
 
 struct BuiltinMusicLeading: View {
-    @ObservedObject private var music = MusicManager.shared
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var music: MusicManager
     @Environment(\.notchActivityAlbumArtNamespace) private var albumArtNamespace
-    @Default(.cornerRadiusScaling) private var cornerRadiusScaling
-    @Default(.coloredSpectrogram) private var coloredSpectrogram
-    @Default(.sneakPeekStyles) private var sneakPeekStyle
+    let showsPeek: Bool
+    let coloredSpectrogram: Bool
+    let cornerRadiusScaling: Bool
     let context: LiveActivityViewContext
 
     private var scale: CGFloat { cornerRadiusScaling ? context.height / 38 : 1 }
     private var artSize: CGFloat { max(0, context.height - 12 * scale) }
-    private var showsPeek: Bool {
-        coordinator.expandingView.show && coordinator.expandingView.type == .music && sneakPeekStyle == .inline
-    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -68,16 +64,12 @@ struct BuiltinMusicLeading: View {
 }
 
 struct BuiltinMusicTrailing: View {
-    @ObservedObject private var music = MusicManager.shared
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
-    @Default(.coloredSpectrogram) private var coloredSpectrogram
-    @Default(.sneakPeekStyles) private var sneakPeekStyle
+    @ObservedObject var music: MusicManager
+    let showsPeek: Bool
+    let coloredSpectrogram: Bool
     let context: LiveActivityViewContext
 
     private var visualizerWidth: CGFloat { max(0, context.height - 12 + context.gestureProgress / 2) }
-    private var showsPeek: Bool {
-        coordinator.expandingView.show && coordinator.expandingView.type == .music && sneakPeekStyle == .inline
-    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -100,23 +92,20 @@ struct BuiltinMusicTrailing: View {
 }
 
 struct BuiltinNotificationLeading: View {
-    @ObservedObject private var notifications = SystemNotificationManager.shared
-    let notificationID: String
+    let notification: SystemNotification
     let context: LiveActivityViewContext
 
     var body: some View {
-        if let notification = notifications.activeNotification, notification.id == notificationID {
-            NotificationSourceIcon(bundleID: notification.bundleID, size: max(0, context.height - 12))
-                .accessibilityLabel(Text(notification.appName ?? "Notification"))
-        }
+        NotificationSourceIcon(bundleID: notification.bundleID, size: max(0, context.height - 12))
+            .accessibilityLabel(Text(notification.appName ?? "Notification"))
     }
 }
 
 struct BuiltinBatteryLeading: View {
-    @ObservedObject private var battery = BatteryStatusViewModel.shared
+    let statusText: LocalizedStringKey
 
     var body: some View {
-        Text(battery.statusText)
+        Text(statusText)
             .font(.subheadline)
             .foregroundStyle(.white)
             .lineLimit(1)
@@ -124,7 +113,9 @@ struct BuiltinBatteryLeading: View {
 }
 
 struct BuiltinBatteryTrailing: View {
-    @ObservedObject private var battery = BatteryStatusViewModel.shared
+    @ObservedObject var battery: BatteryStatusViewModel
+    let showPercentage: Bool
+    let showWattage: Bool
 
     var body: some View {
         BoringBatteryView(
@@ -134,17 +125,22 @@ struct BuiltinBatteryTrailing: View {
             isPluggedIn: battery.isPluggedIn,
             levelBattery: battery.levelBattery,
             maxAdapterWatts: battery.maxAdapterWatts,
-            isForNotification: true
+            isForNotification: true,
+            showPercentage: showPercentage,
+            showWattage: showWattage
         )
     }
 }
 
 struct BuiltinOSDLeading: View {
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var coordinator: BoringViewCoordinator
+    let displayID: String
     let context: LiveActivityViewContext
 
+    var state: SneakPeekState { coordinator.sneakPeekState(for: displayID) }
+
     var body: some View {
-        let state = coordinator.sneakPeekState(for: context.displayID)
+        let state = state
         InlineOSDLeading(
             type: state.type, value: state.value, icon: state.icon, accent: state.accent,
             width: min(context.maximumSideWidth, max(0, 100 - (context.isHovered ? 0 : 12) + context.gestureProgress / 2)),
@@ -154,11 +150,14 @@ struct BuiltinOSDLeading: View {
 }
 
 struct BuiltinOSDTrailing: View {
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var coordinator: BoringViewCoordinator
+    let displayID: String
     let context: LiveActivityViewContext
 
+    var binding: Binding<SneakPeekState> { coordinator.binding(for: displayID) }
+
     var body: some View {
-        let binding = coordinator.binding(for: context.displayID)
+        let binding = binding
         InlineOSDTrailing(
             type: binding.wrappedValue.type, value: binding.value, accent: binding.wrappedValue.accent,
             width: min(context.maximumSideWidth, max(0, 100 - (context.isHovered ? 0 : 12) + context.gestureProgress / 2)),
