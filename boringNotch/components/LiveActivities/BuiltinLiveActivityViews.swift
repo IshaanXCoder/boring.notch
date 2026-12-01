@@ -102,10 +102,10 @@ struct BuiltinNotificationLeading: View {
 }
 
 struct BuiltinBatteryLeading: View {
-    @ObservedObject private var battery = BatteryStatusViewModel.shared
+    let statusText: LocalizedStringKey
 
     var body: some View {
-        Text(battery.statusText)
+        Text(statusText)
             .font(.subheadline)
             .foregroundStyle(.white)
             .lineLimit(1)
@@ -113,7 +113,9 @@ struct BuiltinBatteryLeading: View {
 }
 
 struct BuiltinBatteryTrailing: View {
-    @ObservedObject private var battery = BatteryStatusViewModel.shared
+    @ObservedObject var battery: BatteryStatusViewModel
+    let showPercentage: Bool
+    let showWattage: Bool
 
     var body: some View {
         BoringBatteryView(
@@ -123,7 +125,9 @@ struct BuiltinBatteryTrailing: View {
             isPluggedIn: battery.isPluggedIn,
             levelBattery: battery.levelBattery,
             maxAdapterWatts: battery.maxAdapterWatts,
-            isForNotification: true
+            isForNotification: true,
+            showPercentage: showPercentage,
+            showWattage: showWattage
         )
     }
 }

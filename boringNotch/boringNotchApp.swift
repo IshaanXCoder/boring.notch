@@ -193,6 +193,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
     }()
+    private lazy var batteryActivitySource: BatteryActivitySource = {
+        let battery = BatteryStatusViewModel.shared
+        let coordinator = BoringViewCoordinator.shared
+        return BatteryActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                coordinator.$expandingView.map { $0.show && $0.type == .battery }
+                    .removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                battery.$lastStatus.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showPowerStatusNotifications).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showBatteryPercentage).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showChargingWattage).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                BatteryActivityInputs(
+                    modelIdentity: ObjectIdentifier(battery),
+                    showsBatteryExpansion: coordinator.expandingView.show && coordinator.expandingView.type == .battery,
+                    notificationsEnabled: Defaults[.showPowerStatusNotifications],
+                    presentation: BatteryActivityPresentation(
+                        status: battery.lastStatus, statusText: battery.statusText,
+                        showPercentage: Defaults[.showBatteryPercentage],
+                        showWattage: Defaults[.showChargingWattage]
+                    )
+                )
+            },
+            content: { presentation, descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: { _ in BuiltinBatteryLeading(statusText: presentation.statusText) },
+                    trailing: { _ in
+                        BuiltinBatteryTrailing(battery: battery, showPercentage: presentation.showPercentage,
+                                               showWattage: presentation.showWattage)
+                    }
+                )
+            }
+        )
+    }()
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -242,6 +279,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ExtensionManager.shared.stop()
             notificationActivitySource.stop()
             musicActivitySource.stop()
+            batteryActivitySource.stop()
             BuiltinLiveActivitySource.shared.stop()
             MusicManager.shared.destroy()
             windowManager.cleanup()
@@ -276,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BuiltinLiveActivitySource.shared.start()
         notificationActivitySource.start()
         musicActivitySource.start()
+        batteryActivitySource.start()
         ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
             let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
             // Match BoringViewModel's effective closed-notch fullscreen gate,

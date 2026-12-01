@@ -83,15 +83,6 @@ final class BuiltinLiveActivitySource {
 
     private func activities() -> [AnyNotchLiveActivity] {
         var activities: [AnyNotchLiveActivity] = []
-        if coordinator.expandingView.show,
-           coordinator.expandingView.type == .battery,
-           Defaults[.showPowerStatusNotifications] {
-            activities.append(AnyNotchLiveActivity(
-                descriptor: LiveActivityDescriptor(id: BuiltinLiveActivityID.battery, priority: 300, presentation: .interrupt, participatesInCycling: false),
-                leading: { _ in BuiltinBatteryLeading() },
-                trailing: { _ in BuiltinBatteryTrailing() }
-            ))
-        }
         if Defaults[.inlineOSD] {
             for (displayID, state) in coordinator.sneakPeekStates.sorted(by: { $0.key < $1.key })
                 where state.show && state.type != .music && state.type != .battery {

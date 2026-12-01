@@ -21,11 +21,7 @@ final class BatteryStatusViewModel: ObservableObject {
     @Published private(set) var maxAdapterWatts: Int = 0
     @Published private(set) var lastStatus: LastStatus = .plugged(false)
 
-    enum LastStatus: Equatable {
-        case plugged(Bool)
-        case lowPower(Bool)
-        case charging(isCharging: Bool, level: Float)
-    }
+    typealias LastStatus = BatteryActivityStatus
 
     /// Each label is a literal so the string catalog picks it up for translation;
     /// keys built from a variable (`LocalizedStringKey(key)`) are never extracted

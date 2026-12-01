@@ -108,6 +108,7 @@ struct BatteryMenuView: View {
     var isInLowPowerMode: Bool
     var maxAdapterWatts: Int = 0
     var onDismiss: () -> Void
+    var showWattage: Bool? = nil
 
     @Environment(\.openURL) private var openURL
 
@@ -131,7 +132,7 @@ struct BatteryMenuView: View {
     // adapter wattage is known and enabled. Watts is a separate Text so the
     // localized status key stays intact.
     private func powerStatusLabel(_ title: LocalizedStringKey, icon: String) -> some View {
-        let suffix = (Defaults[.showChargingWattage] && maxAdapterWatts > 0) ? ": \(maxAdapterWatts)W" : ""
+        let suffix = ((showWattage ?? Defaults[.showChargingWattage]) && maxAdapterWatts > 0) ? ": \(maxAdapterWatts)W" : ""
         return Label {
             Text(title) + Text(suffix)
         } icon: {
@@ -241,6 +242,8 @@ struct BoringBatteryView: View {
     var timeToDischarge: Int = 0
     var maxAdapterWatts: Int = 0
     @State var isForNotification: Bool = false
+    var showPercentage: Bool? = nil
+    var showWattage: Bool? = nil
 
     @State private var showPopupMenu: Bool = false
     @State private var isHoveringButton: Bool = false
@@ -256,7 +259,7 @@ struct BoringBatteryView: View {
             }
         }) {
             HStack {
-                if Defaults[.showBatteryPercentage] {
+                if showPercentage ?? Defaults[.showBatteryPercentage] {
                     Text(
                         levelBattery / 100,
                         format: .percent.precision(.fractionLength(0))
@@ -298,7 +301,8 @@ struct BoringBatteryView: View {
                 maxAdapterWatts: maxAdapterWatts,
                 onDismiss: {
                     showPopupMenu = false
-                }
+                },
+                showWattage: showWattage
             )
             .onHover { hovering in
                 isHoveringPopover = hovering
