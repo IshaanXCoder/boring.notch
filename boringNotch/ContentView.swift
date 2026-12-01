@@ -371,6 +371,12 @@ struct ContentView: View {
             .background {
                 NotchHoverRegionView(region: hoverRegion, onChange: handleHover)
             }
+            // Dismissing a notification keeps notchState open, so the open/close
+            // spring and the expanded container's transition do not run. Animate
+            // this content swap at their common parent to include the height,
+            // header and floating tabs. Closed activity changes keep their timing.
+            .animation(reduceMotion ? nil : .smooth(duration: 0.45),
+                       value: vm.notchState == .open && notificationManager.activeNotification != nil)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: lowerStore.revision)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: coordinator.currentView)
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: showsFloatingTabs)
