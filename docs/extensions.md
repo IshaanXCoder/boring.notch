@@ -162,7 +162,7 @@ The provider owns content layout, styling, optional background composition and l
 
 A NULL factory result produces a host-owned unavailable-content placeholder in preview. On the actual lock screen, it suppresses that mount without displaying an empty background panel. Preserve the saved placement and do not automatically fall back to another variant.
 
-The host may recreate controllers when variant, purpose, target display or dimensions change. Title-only publication changes should preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
+Before presenting a mount with changed variant, purpose, target display or dimensions, the host must request a fresh controller. Title-only publication changes must preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
 
 ### Optional appearance composition
 
@@ -181,6 +181,32 @@ Appearance is a snapshot for that factory request:
 In phase 3, the host will resolve OS availability before supplying appearance: when glass is unsupported, it passes a blur treatment instead. The helper does not need to select that OS fallback itself. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
 
 The optional Swift helper's signature and implementation are deferred convenience work, not a prerequisite for completing the ABI definitions. This contract does not implement the helper or promise secure-window compatibility for a material.
+
+### Conceptual provider factory
+
+The following Swift-like pseudocode illustrates the ownership and composition flow, not a compilable SDK example. `decodeAndValidateContext`, the widget builders and the optional background builder represent provider-side code; no Swift helper API is frozen here. The provider checks the requested widget/variant against its current publication and validates the context, including matching dimensions, before building content.
+
+```swift
+func makeWidgetController(instance, widgetID, contextJSON) -> UnsafeMutableRawPointer? {
+    guard let context = decodeAndValidateContext(contextJSON),
+          let model = instance.model(for: widgetID),
+          instance.publishes(widgetID, variant: context.variantID,
+                             size: context.contentSize) else {
+        return nil
+    }
+
+    // Each builder creates a new view tree; the durable model can be shared.
+    let content = buildWidget(model: model, variant: context.variantID)
+    let widget = content.background {
+        // Optional: build from appearance, or use provider-owned styling.
+        buildProviderBackground(appearance: context.appearance)
+    }
+    let controller = NSHostingController(rootView: widget)
+    return Unmanaged.passRetained(controller).toOpaque()
+}
+```
+
+The actual C export has the signature declared above. It decodes borrowed arguments during the call and returns the retained controller pointer; the host consumes that retain. The background builder operates on Swift values decoded from JSON, not on a SwiftUI value returned by the host.
 
 ### Publication changes and provider lifecycle
 
@@ -205,7 +231,7 @@ Saved placement identity is **provider ID + widget ID**; the selected variant be
 
 Unavailable offerings cannot supply new mounts. Provider-owned UI must be detached before instance destruction. Exact secure-mount cleanup timing remains phase-3 implementation work, without changing this teardown ordering. Controllers and their retained models must remain safe through teardown under the base ABI rules; removal does not cancel arbitrary provider tasks for them.
 
-Title-only changes preserve controller identity; variant, dimensions, display or purpose changes may recreate controllers as described above. Ordinary live content updates use provider models without publication notifications. Separate mounts have separate controllers and may share durable provider state.
+Title-only changes must preserve controller identity; variant, dimensions, display or purpose changes require a fresh controller before presenting the changed mount, as described above. Ordinary live content updates use provider models without publication notifications. Separate mounts have separate controllers and may share durable provider state.
 
 ## Publisher verification and updates
 

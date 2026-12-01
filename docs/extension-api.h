@@ -333,10 +333,11 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * screen it suppresses that mount without an empty background panel. Keep the
  * saved placement and do not automatically fall back to another variant.
  *
- * Host may recreate controllers when variant, purpose, target display or
- * dimensions change. Title-only changes should preserve controller identity;
- * ordinary content updates use provider models without republishing. Keep
- * durable state outside the controller so recreation does not lose it.
+ * Before presenting a mount with changed variant, purpose, target display or
+ * dimensions, host must request a fresh controller. Title-only changes must
+ * preserve controller identity. Ordinary content updates use provider models
+ * without republishing. Keep durable state outside the controller so recreation
+ * does not lose it.
  * Controllers retain required models independently of instance and must remain
  * safe through removal/provider teardown, following the base ABI lifetime rules.
  */
