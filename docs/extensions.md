@@ -168,7 +168,15 @@ Before presenting a mount with changed variant, purpose, target display or dimen
 
 The host supplies resolved appearance preferences in the factory context's `appearance` object. Providers do not need to know whether those preferences originated from global or per-placement Settings. Preview and actual lock-screen requests use the same appearance schema.
 
-Appearance requires `material`, either `"blur"` or `"glass"`, and a `tint` object with `red`, `green`, `blue` and `alpha`. All four tint components are finite numbers from 0 to 1; RGB components use sRGB. Alpha controls the background tint layer, not the material opacity or widget content opacity. Corner treatment is entirely provider-owned.
+Appearance requires `material`, one of `"liquidGlass"`, `"frostedGlass"` or `"blur"`, and a `tint` object with `red`, `green`, `blue` and `alpha`. All four tint components are finite numbers from 0 to 1; RGB components use sRGB. Alpha controls the background tint layer, not the material opacity or widget content opacity. Corner treatment is entirely provider-owned.
+
+| Material | Requested treatment |
+| --- | --- |
+| `liquidGlass` | Liquid Glass background |
+| `frostedGlass` | Frosted glass background |
+| `blur` | General blur background |
+
+These values replace the earlier generic `"glass"` value. Exact material composition and secure-window verification remain phase-3 work.
 
 The provider constructs its complete widget UI. An optional provider-side Swift helper can construct a composable background from the appearance data, usable in `.background { ... }` or a `ZStack`. Such a helper would be compiled into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance.
 
@@ -178,7 +186,7 @@ Appearance is a snapshot for that factory request:
 - Version 1 has no appearance subscriptions or update callbacks.
 - Later lifecycle work defines when changed preferences recreate mounts; no recreation timing is specified here.
 
-In phase 3, the host will resolve OS availability before supplying appearance: when glass is unsupported, it passes a blur treatment instead. The helper does not need to select that OS fallback itself. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
+In phase 3, the host will resolve OS availability before supplying appearance: when a requested glass treatment is unsupported, it passes `"blur"` instead. The helper does not need to select that OS fallback itself. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
 
 The optional Swift helper's signature and implementation are deferred convenience work, not a prerequisite for completing the ABI definitions. This contract does not implement the helper or promise secure-window compatibility for a material.
 

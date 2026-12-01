@@ -305,9 +305,10 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  *
  * appearance is an object containing host-resolved user background preferences
  * for this mount, using the same schema for preview and lockScreen. It requires
- * material ("blur" or "glass") and tint (red, green, blue and alpha). Tint values
- * are finite numbers in 0...1; RGB uses sRGB. Alpha affects background tint,
- * not material or content opacity. Corner treatment is provider-owned.
+ * material ("liquidGlass", "frostedGlass" or "blur") and tint
+ * (red, green, blue and alpha). Tint values are finite numbers in 0...1; RGB
+ * uses sRGB. Alpha affects background tint, not material or content opacity.
+ * Corner treatment is provider-owned.
  * It is a snapshot: copy/decode during the factory call. No appearance update
  * callbacks or subscriptions are part of v1. Later lifecycle work defines when
  * preference changes recreate mounts.
@@ -318,8 +319,9 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * is applied. A Swift convenience helper's signature/implementation is deferred
  * and is not required to complete the ABI definitions.
  * In phase 3 the host resolves OS availability before supplying appearance,
- * passing "blur" rather than "glass" on unsupported systems. Secure-window
- * material behavior still requires physical verification; OS availability alone
+ * falling back to "blur" when a requested glass treatment is unsupported.
+ * Secure-window material behavior still requires physical verification;
+ * OS availability alone
  * is insufficient.
  *
  * Provider creates the complete UI, including optional appearance-helper
