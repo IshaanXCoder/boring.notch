@@ -917,7 +917,7 @@ extension ContentView {
         case .closed:
             return !vm.hideOnClosed
                 && !activitySnapshot.canCycle
-                && activitySnapshot.selectedID == BuiltinLiveActivityID.music
+                && activitySnapshot.selectedID == LiveActivityID(namespace: "boringnotch", name: "music")
 
         case .open:
             return coordinator.currentView == .home && !musicManager.isPlayerIdle && isHoveringMusicArea

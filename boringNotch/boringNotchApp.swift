@@ -253,6 +253,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
     }()
+    private lazy var faceActivitySource: FaceActivitySource = {
+        let coordinator = BoringViewCoordinator.shared
+        let music = MusicManager.shared
+        return FaceActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                coordinator.$expandingView.map(\.show).removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                music.$isPlaying.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                music.$isPlayerIdle.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.showNotHumanFace).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                FaceActivityInputs(showsExpansion: coordinator.expandingView.show,
+                                   isPlaying: music.isPlaying, isPlayerIdle: music.isPlayerIdle,
+                                   faceEnabled: Defaults[.showNotHumanFace])
+            },
+            content: { descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: { _ in EmptyView() },
+                    trailing: { context in
+                        let scale = min(1, context.height / 30)
+                        AnimatedFace(height: 24 * scale, width: 30 * scale)
+                    }
+                )
+            }
+        )
+    }()
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -304,7 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             musicActivitySource.stop()
             batteryActivitySource.stop()
             osdActivitySource.stop()
-            BuiltinLiveActivitySource.shared.stop()
+            faceActivitySource.stop()
             MusicManager.shared.destroy()
             windowManager.cleanup()
         }
@@ -335,11 +363,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SettingsWindowController.shared.setCamera(camera)
-        BuiltinLiveActivitySource.shared.start()
         notificationActivitySource.start()
         musicActivitySource.start()
         batteryActivitySource.start()
         osdActivitySource.start()
+        faceActivitySource.start()
         ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
             let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
             // Match BoringViewModel's effective closed-notch fullscreen gate,
