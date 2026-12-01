@@ -51,7 +51,7 @@ com.example.focus.bnplugin/
 
 ## Standalone lock-screen widgets (contract only)
 
-**Not yet implemented.** The publication and native controller factory contracts below are agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. Appearance helpers, Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+**Not yet implemented.** The publication and native controller factory contracts below are agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. The appearance context and snapshot behavior are agreed below; its detailed schema and helper interface remain unfinished. Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
 
 Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
 
@@ -129,9 +129,12 @@ Example factory context:
   "variantID": "compact",
   "purpose": "lockScreen",
   "displayID": "display-uuid",
-  "contentSize": {"width": 220, "height": 100}
+  "contentSize": {"width": 220, "height": 100},
+  "appearance": {}
 }
 ```
+
+`appearance` is shown as a placeholder object because its fields are not yet frozen; this is a schematic context example, not a complete appearance payload.
 
 | Required context field | Meaning |
 | --- | --- |
@@ -139,6 +142,7 @@ Example factory context:
 | `purpose` | `"preview"` or `"lockScreen"`; context, not a security boundary |
 | `displayID` | Target display UUID string; null for an unassigned preview; lock-screen requests have a target display UUID |
 | `contentSize` | Finite positive `width` and `height` matching the selected variant's published footprint in AppKit points |
+| `appearance` | Object containing host-resolved user background preferences for this mount; detailed schema pending |
 
 `widget_id` identifies a currently published widget. Providers decode and validate context, ignoring unknown fields. No position or preview scale is supplied. For example, a 220 × 100 widget shown at 25% canvas scale still receives 220 × 100 layout bounds, not 55 × 25.
 
@@ -158,6 +162,22 @@ The provider owns content layout, styling, optional background composition and l
 A NULL factory result produces a host-owned unavailable-content placeholder in preview. On the actual lock screen, it suppresses that mount without displaying an empty background panel. Preserve the saved placement and do not automatically fall back to another variant.
 
 The host may recreate controllers when variant, purpose, target display or dimensions change. Title-only publication changes should preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
+
+### Optional appearance composition (partial contract)
+
+The host supplies resolved appearance preferences in the factory context's `appearance` object. Providers do not need to know whether those preferences originated from global or per-placement Settings. Preview and actual lock-screen requests use the same appearance schema.
+
+The provider constructs its complete widget UI. An optional provider-side Swift helper constructs a composable background from the appearance data, usable in `.background { ... }` or a `ZStack`. The helper is compiled into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance.
+
+Appearance is a snapshot for that factory request:
+
+- Copy/decode appearance data during the factory call, like the rest of the borrowed context.
+- Version 1 has no appearance subscriptions or update callbacks.
+- Later lifecycle work defines when changed preferences recreate mounts; no recreation timing is specified here.
+
+In phase 3, the host will resolve OS availability before supplying appearance: when glass is unsupported, it passes a blur treatment instead. The helper does not need to select that OS fallback itself. These are descriptive treatment names, not yet frozen wire enum values. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
+
+**Still unresolved:** exact material fields and values, tint representation, corner treatment, and the Swift helper signature. This partial contract does not implement the helper or promise secure-window compatibility for a material.
 
 ## Publisher verification and updates
 

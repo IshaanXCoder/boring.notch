@@ -272,8 +272,9 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * needed values. Decode/validate context and ignore unknown fields.
  *
  * {"variantID":"compact","purpose":"lockScreen","displayID":"display-uuid",
- *  "contentSize":{"width":220,"height":100}}
+ *  "contentSize":{"width":220,"height":100},"appearance":{}}
  *
+ * appearance above is a placeholder: its fields are not yet frozen; see below.
  * All context fields are required. variantID identifies a currently published
  * variant of widget_id. purpose is "preview" or "lockScreen"; it is context,
  * not a security boundary. displayID is the target display UUID string, or null
@@ -281,6 +282,22 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * contentSize contains finite positive width/height matching that variant's
  * published total footprint in AppKit points. No position or preview scale is
  * supplied. A scaled preview still lays out at the full published dimensions.
+ *
+ * appearance is an object containing host-resolved user background preferences
+ * for this mount, using the same schema for preview and lockScreen. Its exact
+ * material/tint fields, supported values and corner treatment remain undefined.
+ * It is a snapshot: copy/decode during the factory call. No appearance update
+ * callbacks or subscriptions are part of v1. Later lifecycle work defines when
+ * preference changes recreate mounts.
+ * A provider-side Swift helper constructs a composable background from this
+ * data for .background {} or a ZStack. Helper use is optional; providers can
+ * ignore appearance and supply their own styling. No SwiftUI value crosses the
+ * C ABI, no host appearance accessor is required, and no mandatory host wrapper
+ * is applied. Helper signature/implementation remain separate definition work.
+ * In phase 3 the host resolves OS availability before supplying appearance,
+ * passing blur rather than glass on unsupported systems; these treatment names
+ * are descriptive here, not frozen enum values. Secure-window material behavior
+ * still requires physical verification; OS availability alone is insufficient.
  *
  * Provider creates the complete UI, including optional appearance-helper
  * composition, and owns layout, styling and live content updates. Host owns
