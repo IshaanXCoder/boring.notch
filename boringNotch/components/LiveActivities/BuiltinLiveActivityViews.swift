@@ -28,19 +28,15 @@ private struct ActivityAlbumArtMatch: ViewModifier {
 }
 
 struct BuiltinMusicLeading: View {
-    @ObservedObject private var music = MusicManager.shared
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
+    @ObservedObject var music: MusicManager
     @Environment(\.notchActivityAlbumArtNamespace) private var albumArtNamespace
-    @Default(.cornerRadiusScaling) private var cornerRadiusScaling
-    @Default(.coloredSpectrogram) private var coloredSpectrogram
-    @Default(.sneakPeekStyles) private var sneakPeekStyle
+    let showsPeek: Bool
+    let coloredSpectrogram: Bool
+    let cornerRadiusScaling: Bool
     let context: LiveActivityViewContext
 
     private var scale: CGFloat { cornerRadiusScaling ? context.height / 38 : 1 }
     private var artSize: CGFloat { max(0, context.height - 12 * scale) }
-    private var showsPeek: Bool {
-        coordinator.expandingView.show && coordinator.expandingView.type == .music && sneakPeekStyle == .inline
-    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -68,16 +64,12 @@ struct BuiltinMusicLeading: View {
 }
 
 struct BuiltinMusicTrailing: View {
-    @ObservedObject private var music = MusicManager.shared
-    @ObservedObject private var coordinator = BoringViewCoordinator.shared
-    @Default(.coloredSpectrogram) private var coloredSpectrogram
-    @Default(.sneakPeekStyles) private var sneakPeekStyle
+    @ObservedObject var music: MusicManager
+    let showsPeek: Bool
+    let coloredSpectrogram: Bool
     let context: LiveActivityViewContext
 
     private var visualizerWidth: CGFloat { max(0, context.height - 12 + context.gestureProgress / 2) }
-    private var showsPeek: Bool {
-        coordinator.expandingView.show && coordinator.expandingView.type == .music && sneakPeekStyle == .inline
-    }
 
     var body: some View {
         HStack(spacing: 8) {

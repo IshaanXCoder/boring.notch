@@ -83,18 +83,6 @@ final class BuiltinLiveActivitySource {
 
     private func activities() -> [AnyNotchLiveActivity] {
         var activities: [AnyNotchLiveActivity] = []
-        let inlineMusicPeek = coordinator.expandingView.show
-            && coordinator.expandingView.type == .music
-            && Defaults[.sneakPeekStyles] == .inline
-        // Music remains registered beneath interrupts. An inline song-change
-        // peek may activate it even when the persistent preference is disabled.
-        if ((music.isPlaying || !music.isPlayerIdle) && coordinator.musicLiveActivityEnabled) || inlineMusicPeek {
-            activities.append(AnyNotchLiveActivity(
-                descriptor: LiveActivityDescriptor(id: BuiltinLiveActivityID.music),
-                leading: { BuiltinMusicLeading(context: $0) },
-                trailing: { BuiltinMusicTrailing(context: $0) }
-            ))
-        }
         if coordinator.expandingView.show,
            coordinator.expandingView.type == .battery,
            Defaults[.showPowerStatusNotifications] {

@@ -149,6 +149,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         }
     )
+    private lazy var musicActivitySource: MusicActivitySource = {
+        let music = MusicManager.shared
+        let coordinator = BoringViewCoordinator.shared
+        return MusicActivitySource(
+            center: .shared,
+            changes: Publishers.MergeMany([
+                music.$isPlaying.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                music.$isPlayerIdle.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                coordinator.$expandingView.map { $0.show && $0.type == .music }
+                    .removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.sneakPeekStyles).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.coloredSpectrogram).map { _ in () }.eraseToAnyPublisher(),
+                Defaults.publisher(.cornerRadiusScaling).map { _ in () }.eraseToAnyPublisher()
+            ]).eraseToAnyPublisher(),
+            inputs: {
+                MusicActivityInputs(
+                    modelIdentity: ObjectIdentifier(music),
+                    isPlaying: music.isPlaying,
+                    isPlayerIdle: music.isPlayerIdle,
+                    musicEnabled: MusicActivitySource.musicEnabled(),
+                    presentation: MusicActivityPresentation(
+                        showsPeek: coordinator.expandingView.show && coordinator.expandingView.type == .music
+                            && Defaults[.sneakPeekStyles] == .inline,
+                        coloredSpectrogram: Defaults[.coloredSpectrogram],
+                        cornerRadiusScaling: Defaults[.cornerRadiusScaling]
+                    )
+                )
+            },
+            content: { presentation, descriptor in
+                AnyNotchLiveActivity(
+                    descriptor: descriptor,
+                    leading: {
+                        BuiltinMusicLeading(music: music, showsPeek: presentation.showsPeek,
+                                            coloredSpectrogram: presentation.coloredSpectrogram,
+                                            cornerRadiusScaling: presentation.cornerRadiusScaling, context: $0)
+                    },
+                    trailing: {
+                        BuiltinMusicTrailing(music: music, showsPeek: presentation.showsPeek,
+                                             coloredSpectrogram: presentation.coloredSpectrogram, context: $0)
+                    }
+                )
+            }
+        )
+    }()
     private var onboardingWindowController: NSWindowController?
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
@@ -197,6 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windowManager.onDesktopTargetsChanged = nil
             ExtensionManager.shared.stop()
             notificationActivitySource.stop()
+            musicActivitySource.stop()
             BuiltinLiveActivitySource.shared.stop()
             MusicManager.shared.destroy()
             windowManager.cleanup()
@@ -230,6 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindowController.shared.setCamera(camera)
         BuiltinLiveActivitySource.shared.start()
         notificationActivitySource.start()
+        musicActivitySource.start()
         ExtensionManager.shared.sneakPeekEligibility = { [weak self] in
             let hosted = self?.windowManager.hostedDesktopDisplayIDs ?? []
             // Match BoringViewModel's effective closed-notch fullscreen gate,
