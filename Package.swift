@@ -4,41 +4,42 @@
 
 import PackageDescription
 
-// A focused, dependency-free test seam for the activity host and package loader.
+// A focused, dependency-free test seam for the activity/widget hosts and package loader.
+// Widget models and providers share the app module here as they do in Xcode;
+// no duplicate model module or public Swift ABI is needed for this internal seam.
 // The application itself continues to build with boringNotch.xcodeproj.
 let package = Package(
     name: "BoringNotchActivityHost",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(
-            name: "LockScreenWidgetModels",
-            path: "boringNotch/components/LockScreenWidgets",
-            sources: ["LockScreenWidgetDescriptor.swift", "LockScreenWidgetAppearance.swift",
-                      "LockScreenWidgetConfiguration.swift"]
-        ),
         .testTarget(
             name: "LockScreenWidgetTests",
-            dependencies: ["LockScreenWidgetModels"],
+            dependencies: ["boringNotch"],
             path: "boringNotchTests/LockScreenWidgets",
-            sources: ["LockScreenWidgetTests.swift"]
+            sources: ["LockScreenWidgetTests.swift", "LockScreenWidgetRegistryTests.swift"]
         ),
         .target(
             name: "boringNotch",
-            path: "boringNotch/components/LiveActivities",
-            exclude: ["BoringBattery.swift", "MarqueeTextView.swift",
-                      "BuiltinLiveActivityViews.swift", "BluetoothNoticeManager.swift", "Extensions/ExtensionManager.swift"],
-            sources: ["Core", "LiveActivityCenter.swift", "NotchActivityHost.swift", "NotchActivityLayoutMetrics.swift",
-                      "LockedLiveActivityView.swift", "NotificationActivitySource.swift", "MusicActivitySource.swift",
-                      "BatteryActivitySource.swift", "OSDActivitySource.swift", "FaceActivitySource.swift",
-                      "BluetoothActivitySource.swift", "BluetoothNoticeLabel.swift",
-                      "Extensions/ExtensionActivity.swift", "Extensions/ExtensionActivityDescriptor.swift",
-                      "Extensions/ExtensionArchive.swift", "Extensions/ExtensionInstallation.swift",
-                      "Extensions/ExtensionPackage.swift", "Extensions/ExtensionRuntime.swift",
-                      "Extensions/ExtensionSneakPeekDescriptor.swift", "Extensions/ExtensionSneakPeek.swift",
-                      "Extensions/ExtensionTabDescriptor.swift", "Extensions/ExtensionTabRegistry.swift",
-                      "Extensions/ExtensionTab.swift",
-                      "Extensions/ExtensionCatalog.swift", "Extensions/ExtensionStore.swift",
-                      "Extensions/ExtensionStoreTransfer.swift"]
+            path: "boringNotch/components",
+            exclude: ["AnimatedFace.swift", "BottomRoundedRectangle.swift", "Calendar", "HoverButton.swift",
+                      "LottieView.swift", "Music", "Notch", "Onboarding", "OSD", "Settings", "Shelf", "Tabs",
+                      "VisualEffectView.swift", "Webcam",
+                      "LiveActivities/BoringBattery.swift", "LiveActivities/MarqueeTextView.swift",
+                      "LiveActivities/BuiltinLiveActivityViews.swift", "LiveActivities/BluetoothNoticeManager.swift",
+                      "LiveActivities/Extensions/ExtensionManager.swift"],
+            sources: ["LockScreenWidgets", "LiveActivities/Core", "LiveActivities/LiveActivityCenter.swift",
+                      "LiveActivities/NotchActivityHost.swift", "LiveActivities/NotchActivityLayoutMetrics.swift",
+                      "LiveActivities/LockedLiveActivityView.swift", "LiveActivities/NotificationActivitySource.swift",
+                      "LiveActivities/MusicActivitySource.swift", "LiveActivities/BatteryActivitySource.swift",
+                      "LiveActivities/OSDActivitySource.swift", "LiveActivities/FaceActivitySource.swift",
+                      "LiveActivities/BluetoothActivitySource.swift", "LiveActivities/BluetoothNoticeLabel.swift",
+                      "LiveActivities/Extensions/ExtensionActivity.swift", "LiveActivities/Extensions/ExtensionActivityDescriptor.swift",
+                      "LiveActivities/Extensions/ExtensionArchive.swift", "LiveActivities/Extensions/ExtensionInstallation.swift",
+                      "LiveActivities/Extensions/ExtensionPackage.swift", "LiveActivities/Extensions/ExtensionRuntime.swift",
+                      "LiveActivities/Extensions/ExtensionSneakPeekDescriptor.swift", "LiveActivities/Extensions/ExtensionSneakPeek.swift",
+                      "LiveActivities/Extensions/ExtensionTabDescriptor.swift", "LiveActivities/Extensions/ExtensionTabRegistry.swift",
+                      "LiveActivities/Extensions/ExtensionTab.swift", "LiveActivities/Extensions/ExtensionCatalog.swift",
+                      "LiveActivities/Extensions/ExtensionStore.swift", "LiveActivities/Extensions/ExtensionStoreTransfer.swift"]
         ),
         .testTarget(
             name: "ActivityHostTests",

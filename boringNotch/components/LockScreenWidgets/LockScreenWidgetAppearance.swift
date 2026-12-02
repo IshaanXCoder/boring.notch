@@ -8,7 +8,7 @@ enum LockScreenWidgetMaterial: String, Codable, CaseIterable, Sendable {
     case liquidGlass, frostedGlass, blur, solid, clear
 }
 
-struct LockScreenWidgetTint: Codable, Equatable, Sendable {
+struct LockScreenWidgetTint: Codable, Hashable, Sendable {
     let red: Double
     let green: Double
     let blue: Double
@@ -21,7 +21,7 @@ struct LockScreenWidgetTint: Codable, Equatable, Sendable {
 
 /// Requested preferences are persisted; effective background values are not.
 /// RGB is sRGB. No value here changes foreground/content opacity.
-struct LockScreenWidgetAppearance: Codable, Equatable, Sendable {
+struct LockScreenWidgetAppearance: Codable, Hashable, Sendable {
     var material: LockScreenWidgetMaterial
     var tint: LockScreenWidgetTint
 
@@ -42,11 +42,11 @@ struct LockScreenWidgetAppearance: Codable, Equatable, Sendable {
     }
 }
 
-/// Factory data only. OS material fallback and native mounting are deferred.
-struct LockScreenWidgetContext: Codable, Equatable, Sendable {
+/// Factory data shared by preview and native mounting. OS material fallback is provider-owned.
+struct LockScreenWidgetContext: Codable, Hashable, Sendable {
     enum Purpose: String, Codable, Sendable { case preview, lockScreen }
 
-    struct ContentSize: Codable, Equatable, Sendable {
+    struct ContentSize: Codable, Hashable, Sendable {
         let width: Double
         let height: Double
     }

@@ -49,9 +49,9 @@ com.example.focus.bnplugin/
 
 `activation` is `always` (default) or `lockScreen`. It controls routine media snapshot delivery; initial snapshots and lifecycle events are still sent. `capabilities` is optional for existing v1 extensions. `liveActivities` requires the two activity exports below. Unknown capabilities are ignored for forward compatibility; incompatible `apiVersion` values fail validation.
 
-## Standalone lock-screen widgets (contract only)
+## Standalone lock-screen widgets (publication and native host infrastructure)
 
-**Host loading/rendering not yet implemented.** Shared metadata, validation, factory-context and configuration models exist, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. The appearance data and lifecycle contracts are defined below; the optional Swift convenience helper remains deferred. Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+**Secure presentation is not yet implemented.** The host loads these exports, validates and reconciles a shared observable offering catalogue, and provides reusable native mount/preview infrastructure. It does not yet advertise `lockScreenWidgetVersion`, expose widget Settings, or render standalone widgets on the lock screen. Support must not be inferred from export loading alone. The optional Swift convenience helper remains deferred. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
 
 Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
 
@@ -108,7 +108,7 @@ The host validates the entire snapshot before accepting any part of it:
 - Withdrawal or rejection never deletes saved placements.
 - A later valid publication restores offering availability.
 
-This defines the offering catalogue, not secure mount creation or removal timing. Publication alone does not provide rendering support.
+The initial read and authenticated `lockScreenWidgets.changed` callbacks are deferred/coalesced against the active runtime generation. Rejected, empty, disabled and removed offerings synchronously detach tracked native widget UI before runtime destruction; saved configuration is untouched. This defines the offering catalogue and native host lifetime, not secure presentation eligibility or window creation. Publication alone does not provide rendering support.
 
 ### Native controller factory
 
@@ -164,7 +164,7 @@ The provider owns content layout, styling, optional background composition and l
 
 A NULL factory result produces a host-owned unavailable-content placeholder in preview. On the actual lock screen, it suppresses that mount without displaying an empty background panel. Preserve the saved placement and do not automatically fall back to another variant.
 
-Before presenting a mount with changed variant, purpose, target display or dimensions, the host must request a fresh controller. Title-only publication changes must preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
+Before presenting a mount with changed variant, purpose, target display, dimensions, provider generation or appearance context, the host must request a fresh controller. The native host uses deliberate mount identity for these changes; preview scaling remains the caller's responsibility. NULL results are stable until an explicit remount/retry, not automatically retried during layout. Title-only publication changes preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
 
 ### Optional appearance composition
 

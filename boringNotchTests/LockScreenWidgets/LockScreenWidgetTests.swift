@@ -6,11 +6,7 @@ import XCTest
 #if canImport(Defaults)
 import Defaults
 #endif
-#if SWIFT_PACKAGE
-@testable import LockScreenWidgetModels
-#else
 @testable import boringNotch
-#endif
 
 final class LockScreenWidgetTests: XCTestCase {
     private let variant = LockScreenWidgetVariant(id: "compact", title: "Compact", width: 220.5, height: 100)

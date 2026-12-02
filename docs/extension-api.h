@@ -218,11 +218,12 @@ void *bn_extension_tab_view_v1(void *instance, const char *tab_id,
 void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
                               const char *context_json);
 
-/* Standalone lock-screen widget publication contract (not yet implemented).
+/* Standalone lock-screen widget publication (loaded and validated by host).
  * Separate from collapsed lock-screen activities, sneak peeks and tabs.
  * apiVersion remains 1. Supporting hosts advertise lockScreenWidgetVersion: 1
  * in update JSON; providers must check that advertisement before relying on
- * support. The current host does not advertise or implement this capability.
+ * support. The current host loads publications and provides native mount/preview
+ * infrastructure, but does not yet advertise support or provide secure rendering.
  * Both publication and native view factory exports below are required when
  * manifest capabilities includes "lockScreenWidgets". These declarations alone
  * do not provide rendering support.
@@ -280,7 +281,7 @@ void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
  */
 const char *bn_extension_lock_screen_widgets_v1(void *instance);
 
-/* Standalone lock-screen widget native factory (not yet implemented).
+/* Standalone lock-screen widget native factory (native host infrastructure only).
  * Main-thread only. Return a NEW +1 retained NSViewController for every request,
  * including separate previews and displays. Host consumes that retain using
  * takeRetainedValue(). Never share controllers across requests. SwiftUI content
@@ -315,8 +316,8 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * retain their tint/alpha when switching materials; effective values are derived.
  * Corner treatment is provider-owned.
  * It is a snapshot: copy/decode during the factory call. No appearance update
- * callbacks or subscriptions are part of v1. Later lifecycle work defines when
- * preference changes recreate mounts.
+ * callbacks or subscriptions are part of v1. Changed appearance context recreates
+ * mounts through deliberate identity. Settings editing/debounce UI is deferred.
  * A provider-side Swift helper constructs a composable background from this
  * data for .background {} or a ZStack. Helper use is optional; providers can
  * ignore appearance and supply their own styling. No SwiftUI value crosses the
@@ -341,7 +342,9 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * saved placement and do not automatically fall back to another variant.
  *
  * Before presenting a mount with changed variant, purpose, target display or
- * dimensions, host must request a fresh controller. Title-only changes must
+ * dimensions, provider generation or appearance context, host must request a
+ * fresh controller. NULL previews retry only on explicit remount, not layout.
+ * Title-only changes must
  * preserve controller identity. Ordinary content updates use provider models
  * without republishing. Keep durable state outside the controller so recreation
  * does not lose it.

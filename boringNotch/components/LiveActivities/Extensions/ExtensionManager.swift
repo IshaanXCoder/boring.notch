@@ -77,7 +77,7 @@ final class ExtensionManager: ObservableObject {
               let fresh = try? runtime.sneakPeekSnapshot(), fresh == accepted else { return nil }
         return runtime.sneakPeekController(id: publication.contentID, context: mount.context, expected: accepted)
     }
-    private enum Contribution: Hashable { case activities, tabs, sneakPeeks }
+    private enum Contribution: Hashable { case activities, tabs, sneakPeeks, lockScreenWidgets }
     private struct PendingContribution: Hashable {
         let providerID: String
         let generation: ObjectIdentifier
@@ -195,6 +195,10 @@ final class ExtensionManager: ObservableObject {
                     manager.scheduleContributionUpdate(.sneakPeeks, for: productID)
                     return
                 }
+                if name == "lockScreenWidgets.changed" {
+                    manager.scheduleContributionUpdate(.lockScreenWidgets, for: productID)
+                    return
+                }
                 if name == "tabs.changed" {
                     manager.scheduleContributionUpdate(.tabs, for: productID)
                     return
@@ -234,6 +238,7 @@ final class ExtensionManager: ObservableObject {
         scheduleContributionUpdate(.activities, for: manifest.id)
         scheduleContributionUpdate(.tabs, for: manifest.id)
         scheduleContributionUpdate(.sneakPeeks, for: manifest.id)
+        scheduleContributionUpdate(.lockScreenWidgets, for: manifest.id)
     }
 
     private func publishSnapshot(force: Bool = false) {
@@ -416,6 +421,7 @@ final class ExtensionManager: ObservableObject {
             case .activities: self.reconcileActivities(for: id)
             case .tabs: self.reconcileTabs(for: id)
             case .sneakPeeks: self.reconcileSneakPeek(for: id)
+            case .lockScreenWidgets: self.reconcileLockScreenWidgets(for: id)
             }
         }
     }
@@ -489,6 +495,17 @@ final class ExtensionManager: ObservableObject {
         }
     }
 
+    private func reconcileLockScreenWidgets(for id: String) {
+        guard let runtime = runtimes[id] else { return }
+        do {
+            let snapshot = try runtime.lockScreenWidgetSnapshot()
+            LockScreenWidgetRegistry.shared.replace(providerID: id, snapshot: snapshot, source: runtime)
+        } catch {
+            LockScreenWidgetRegistry.shared.remove(providerID: id)
+            message = "\(runtime.manifest.name) published invalid lock-screen widgets."
+        }
+    }
+
     private func reconcileTabs(for id: String) {
         guard let runtime = runtimes[id] else { return }
         do {
@@ -533,6 +550,8 @@ final class ExtensionManager: ObservableObject {
     }
 
     private func stopRuntime(_ id: String) {
+        // Observation is not a teardown barrier: detach tracked native UI now.
+        LockScreenWidgetRegistry.shared.remove(providerID: id)
         if let owner = peekOwners.removeValue(forKey: id) { lowerStore.remove(owner) }
         peekTargets.removeValue(forKey: id)
         acceptedPeeks.removeValue(forKey: id)

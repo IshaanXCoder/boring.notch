@@ -22,7 +22,7 @@ private final class ExtensionCommandContext: NSObject {
 /// C ABI keeps extensions independent of the app's Swift module and compiler ABI.
 /// All calls, including the command callback, run on the main thread.
 @MainActor
-final class ExtensionRuntime {
+final class ExtensionRuntime: LockScreenWidgetProvider {
     // dyld can return a previously loaded image for a replaced path. Pin the
     // signed identity even when symbol resolution or instance creation fails.
     private static var loadedCodeHashes: [URL: Data] = [:]
@@ -61,6 +61,8 @@ final class ExtensionRuntime {
     private let tabs: Activities?
     private let tabView: TabView?
     private let tabViewV2: TabViewV2?
+    private let lockScreenWidgets: Activities?
+    private let lockScreenWidgetView: TabViewV2?
 
     init(url: URL, command: @escaping (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void) throws {
         let (manifest, executable) = try ExtensionPackage.inspect(url)
@@ -115,6 +117,13 @@ final class ExtensionRuntime {
             tabs = nil
             tabView = nil
             tabViewV2 = nil
+        }
+        if manifest.capabilities?.contains("lockScreenWidgets") == true {
+            lockScreenWidgets = try symbol("bn_extension_lock_screen_widgets_v1", Activities.self)
+            lockScreenWidgetView = try symbol("bn_extension_lock_screen_widget_view_v1", TabViewV2.self)
+        } else {
+            lockScreenWidgets = nil
+            lockScreenWidgetView = nil
         }
         Self.commandContexts.append(commandContext)
         guard let instance = create(Unmanaged.passUnretained(commandContext).toOpaque(), { context, name, value in
@@ -234,6 +243,30 @@ final class ExtensionRuntime {
             // A legacy renderer never receives a compact request, even if its
             // metadata incorrectly claims to support that presentation.
             return nil
+        }
+        guard let pointer else { return nil }
+        return Unmanaged<NSViewController>.fromOpaque(pointer).takeRetainedValue()
+    }
+
+    func lockScreenWidgetSnapshot() throws -> LockScreenWidgetSnapshot {
+        guard let instance, let lockScreenWidgets else { return LockScreenWidgetSnapshot(lockScreenWidgets: []) }
+        guard let pointer = lockScreenWidgets(instance) else { throw ExtensionError.invalidPackage }
+        let count = strnlen(pointer, 65_537)
+        guard count <= 65_536 else { throw ExtensionError.invalidPackage }
+        return try LockScreenWidgetSnapshot.decode(Data(bytes: pointer, count: count))
+    }
+
+    func lockScreenWidgetController(id: String, context: LockScreenWidgetContext,
+                                    expected: LockScreenWidgetDescriptor) -> NSViewController? {
+        guard let instance, let lockScreenWidgetView,
+              let fresh = try? lockScreenWidgetSnapshot(),
+              fresh.lockScreenWidgets.first(where: { $0.id == id }) == expected,
+              let variant = expected.variants.first(where: { $0.id == context.variantID }),
+              (try? context.validate(for: variant)) != nil,
+              let data = try? JSONEncoder().encode(context),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        let pointer = id.withCString { widgetID in
+            json.withCString { lockScreenWidgetView(instance, widgetID, $0) }
         }
         guard let pointer else { return nil }
         return Unmanaged<NSViewController>.fromOpaque(pointer).takeRetainedValue()
