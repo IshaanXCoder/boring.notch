@@ -42,7 +42,23 @@ struct LockScreenWidgetAppearance: Codable, Hashable, Sendable {
     }
 }
 
-/// Factory data shared by preview and native mounting. OS material fallback is provider-owned.
+/// Injected capabilities only; this does not claim support on any real OS yet.
+struct LockScreenWidgetMaterialCapabilities {
+    let liquidGlass: Bool
+    let frostedGlass: Bool
+
+    func resolve(_ requested: LockScreenWidgetAppearance) -> LockScreenWidgetAppearance {
+        var resolved = requested
+        if (requested.material == .liquidGlass && !liquidGlass)
+            || (requested.material == .frostedGlass && !frostedGlass) {
+            resolved.material = .blur
+        }
+        return resolved
+    }
+}
+
+/// Factory data shared by preview and native mounting. Appearance is resolved by
+/// the host; provider-owned native styling may ignore these preferences.
 struct LockScreenWidgetContext: Codable, Hashable, Sendable {
     enum Purpose: String, Codable, Sendable { case preview, lockScreen }
 
