@@ -51,7 +51,7 @@ com.example.focus.bnplugin/
 
 ## Standalone lock-screen widgets (contract only)
 
-**Not yet implemented.** The publication and native controller factory contracts below are agreed, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. The appearance data and lifecycle contracts are defined below; the optional Swift convenience helper remains deferred. Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+**Host loading/rendering not yet implemented.** Shared metadata, validation, factory-context and configuration models exist, but the current host does not load these exports, advertise support, or render standalone lock-screen widgets. The appearance data and lifecycle contracts are defined below; the optional Swift convenience helper remains deferred. Settings and secure presentation remain separate steps. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
 
 Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
 
@@ -95,6 +95,8 @@ It returns borrowed, NUL-terminated UTF-8 JSON. The host copies it before the ne
 Dimensions are AppKit points; fractional values are allowed. They describe the total widget footprint, including provider background and padding. Title limits count UTF-8 bytes, not characters. IDs remain stable across title changes; the host namespaces widgets by provider identity plus widget ID. Different widgets may reuse a variant ID such as `compact`.
 
 Placement coordinates, selected variant, display targeting, enabled state and user appearance preferences are host-owned configuration, not provider publication fields.
+
+The initial host configuration is versioned Codable data backed by Defaults: version 1, `enabled: false`, a requested global appearance, and an empty `placements` array. Each placement stores `providerID`, `widgetID`, `variantID` and a normalized `center` (`x`, `y`), both finite in 0...1 with a bottom-left origin. Placement identity is the unique `(providerID, widgetID)` tuple; changing its selected variant does not create another placement. No provider catalogue, availability, geometry or effective appearance values are persisted. Missing providers, widgets and variants never trigger placement cleanup. Reads reject corrupt or unsupported-version data without replacing it in storage. The initial appearance is untinted `blur` with neutral sRGB white tint (1, 1, 1) and requested alpha 0, following the existing white control-color default rather than adding a product color. This model work does not implement Settings, arrangement editing or presentation.
 
 ### Publication acceptance and rejection
 
@@ -168,13 +170,15 @@ Before presenting a mount with changed variant, purpose, target display or dimen
 
 The host supplies resolved appearance preferences in the factory context's `appearance` object. Providers do not need to know whether those preferences originated from global or per-placement Settings. Preview and actual lock-screen requests use the same appearance schema.
 
-Appearance requires `material`, one of `"liquidGlass"`, `"frostedGlass"` or `"blur"`, and a `tint` object with `red`, `green`, `blue` and `alpha`. All four tint components are finite numbers from 0 to 1; RGB components use sRGB. Alpha controls the background tint layer, not the material opacity or widget content opacity. Corner treatment is entirely provider-owned.
+Appearance requires `material`, one of `"liquidGlass"`, `"frostedGlass"`, `"blur"`, `"solid"` or `"clear"`, and a `tint` object with `red`, `green`, `blue` and `alpha`. All four tint components remain required and must be finite numbers from 0 to 1; RGB components use sRGB. For glass and blur, alpha controls the background tint layer, not the material opacity or widget content opacity. Solid uses fixed effective tint alpha **0.95**, ignoring requested alpha, and no glass/blur layer. Clear supplies **no background** (neither material nor tint); it does not fade or hide widget content. Requested tint and alpha are retained when switching materials; effective tint is derived, not persisted. Corner treatment is entirely provider-owned.
 
 | Material | Requested treatment |
 | --- | --- |
 | `liquidGlass` | Liquid Glass background |
 | `frostedGlass` | Frosted glass background |
 | `blur` | General blur background |
+| `solid` | Tint-only background, fixed effective alpha 0.95; no glass/blur |
+| `clear` | No background; content remains unaffected |
 
 These values replace the earlier generic `"glass"` value. Exact material composition and secure-window verification remain phase-3 work.
 

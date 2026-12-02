@@ -11,6 +11,18 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(
+            name: "LockScreenWidgetModels",
+            path: "boringNotch/components/LockScreenWidgets",
+            sources: ["LockScreenWidgetDescriptor.swift", "LockScreenWidgetAppearance.swift",
+                      "LockScreenWidgetConfiguration.swift"]
+        ),
+        .testTarget(
+            name: "LockScreenWidgetTests",
+            dependencies: ["LockScreenWidgetModels"],
+            path: "boringNotchTests/LockScreenWidgets",
+            sources: ["LockScreenWidgetTests.swift"]
+        ),
+        .target(
             name: "boringNotch",
             path: "boringNotch/components/LiveActivities",
             exclude: ["BoringBattery.swift", "MarqueeTextView.swift",
@@ -32,7 +44,7 @@ let package = Package(
             name: "ActivityHostTests",
             dependencies: ["boringNotch"],
             path: "boringNotchTests",
-            exclude: ["BundleIDResolverTests.swift", "CalendarBoundaryTests.swift", "CameraLifecycleTests.swift",
+            exclude: ["LockScreenWidgets", "BundleIDResolverTests.swift", "CalendarBoundaryTests.swift", "CameraLifecycleTests.swift",
                       "MeetingLinkDetectorTests.swift", "NotchUIEventTests.swift", "NotificationPanelDetectionTests.swift",
                       "NowPlayingAvailabilityTests.swift", "OTPDetectorTests.swift", "PearWebSocketRequestTests.swift",
                       "PreferenceCompatibilityTests.swift"],

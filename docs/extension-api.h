@@ -305,9 +305,14 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  *
  * appearance is an object containing host-resolved user background preferences
  * for this mount, using the same schema for preview and lockScreen. It requires
- * material ("liquidGlass", "frostedGlass" or "blur") and tint
- * (red, green, blue and alpha). Tint values are finite numbers in 0...1; RGB
- * uses sRGB. Alpha affects background tint, not material or content opacity.
+ * material ("liquidGlass", "frostedGlass", "blur", "solid" or "clear") and
+ * tint (red, green, blue and alpha). All tint values remain required, finite
+ * numbers in 0...1; RGB uses sRGB. For glass/blur, alpha affects background
+ * tint only, not material or content opacity. "solid" means a tint-only
+ * background with no glass/blur and fixed effective tint alpha 0.95, ignoring
+ * requested alpha. "clear" means no background at all (no material or tint),
+ * ignoring tint without fading or hiding widget content. Requested preferences
+ * retain their tint/alpha when switching materials; effective values are derived.
  * Corner treatment is provider-owned.
  * It is a snapshot: copy/decode during the factory call. No appearance update
  * callbacks or subscriptions are part of v1. Later lifecycle work defines when
