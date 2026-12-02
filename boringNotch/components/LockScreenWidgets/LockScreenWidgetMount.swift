@@ -66,6 +66,9 @@ final class LockScreenWidgetContainer: NSViewController {
         view.addSubview(boundary)
         if preview {
             let label = NSTextField(labelWithString: "Content unavailable")
+            label.textColor = .systemYellow
+            label.toolTip = "Provider returned no native content. Saved placement is retained."
+            label.setAccessibilityLabel("Content unavailable: provider returned no native content")
             label.alignment = .center
             label.frame = view.bounds
             label.autoresizingMask = [.width, .height]

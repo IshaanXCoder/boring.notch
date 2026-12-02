@@ -12,7 +12,12 @@ protocol LockScreenWidgetProvider: AnyObject {
                                     expected: LockScreenWidgetDescriptor) -> NSViewController?
 }
 
+enum LockScreenWidgetProvenance: String {
+    case builtIn, `extension`
+}
+
 struct LockScreenWidgetOffering: Identifiable, Equatable {
+    var provenance: LockScreenWidgetProvenance = .builtIn
     let id: LockScreenWidgetIdentity
     let descriptor: LockScreenWidgetDescriptor
     let generations: [String: UUID]
@@ -30,6 +35,7 @@ final class LockScreenWidgetRegistry: ObservableObject {
     @Published private(set) var offerings: [LockScreenWidgetOffering] = []
 
     private struct Entry {
+        let provenance: LockScreenWidgetProvenance
         let descriptor: LockScreenWidgetDescriptor
         let source: any LockScreenWidgetProvider
         let variants: [String: UUID]
@@ -42,7 +48,7 @@ final class LockScreenWidgetRegistry: ObservableObject {
     private var mounts: [Mount] = []
 
     func replace(providerID: String, snapshot: LockScreenWidgetSnapshot,
-                 source: any LockScreenWidgetProvider) {
+                 source: any LockScreenWidgetProvider, provenance: LockScreenWidgetProvenance = .builtIn) {
         guard !providerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (try? snapshot.validate()) != nil else {
             remove(providerID: providerID)
@@ -60,7 +66,7 @@ final class LockScreenWidgetRegistry: ObservableObject {
                     && previous?.height == variant.height
                 variants[variant.id] = unchanged ? old?.variants[variant.id] ?? UUID() : UUID()
             }
-            next[id] = Entry(descriptor: descriptor, source: source, variants: variants)
+            next[id] = Entry(provenance: provenance, descriptor: descriptor, source: source, variants: variants)
         }
         entries = next
         detachInvalidMounts()
@@ -117,7 +123,8 @@ final class LockScreenWidgetRegistry: ObservableObject {
 
     private func publish() {
         let next = entries.map {
-            LockScreenWidgetOffering(id: $0.key, descriptor: $0.value.descriptor, generations: $0.value.variants)
+            LockScreenWidgetOffering(provenance: $0.value.provenance, id: $0.key,
+                                     descriptor: $0.value.descriptor, generations: $0.value.variants)
         }
             .sorted { ($0.id.providerID, $0.id.widgetID) < ($1.id.providerID, $1.id.widgetID) }
         if offerings != next { offerings = next }

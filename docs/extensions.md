@@ -51,7 +51,7 @@ com.example.focus.bnplugin/
 
 ## Standalone lock-screen widgets (publication and native host infrastructure)
 
-**Secure presentation is not yet implemented.** The host loads these exports, validates and reconciles a shared observable offering catalogue, and provides reusable native mount/preview infrastructure. It does not yet advertise `lockScreenWidgetVersion`, expose widget Settings, or render standalone widgets on the lock screen. Support must not be inferred from export loading alone. The optional Swift convenience helper remains deferred. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+**Secure presentation is not yet implemented.** The host loads these exports, validates and reconciles a shared observable offering catalogue, and provides reusable native mount/preview infrastructure. Settings → Lock Screen now provides opt-in widget configuration, theme samples and a native arrangement editor. It does not yet advertise `lockScreenWidgetVersion` or render standalone widgets on the lock screen. Support must not be inferred from export loading alone. The optional Swift convenience helper remains deferred. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
 
 Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
 
@@ -176,6 +176,8 @@ A NULL factory result produces a host-owned unavailable-content placeholder in p
 
 Before presenting a mount with changed variant, purpose, target display, dimensions, provider generation or appearance context, the host must request a fresh controller. The native host uses deliberate mount identity for these changes; preview scaling remains the caller's responsibility. NULL results are stable until an explicit remount/retry, not automatically retried during layout. Title-only publication changes preserve controller identity. Ordinary live content updates use the provider's model without republishing; providers must tolerate recreation without losing durable state.
 
+The Settings editor uses the same selected-display, geometry-policy, presentation-snapshot and mount-identity seams intended for the future secure consumer. Insets and clock/authentication guides are provisional predictions, not system measurements. With no valid display, the canvas is explicitly illustrative and cannot accept placement drops. Invalid drops and variants are rejected without changing the saved arrangement. Missing offerings retain selectable, removable placeholders; placeholder dimensions are editor-only. Configuration load errors disable editing without overwriting stored data. The existing “Show notch on lock screen” preference is independent of the default-off standalone widget configuration toggle.
+
 ### Optional appearance composition
 
 The host supplies resolved appearance preferences in the factory context's `appearance` object. Providers do not need to know whether those preferences originated from global or per-placement Settings. Preview and actual lock-screen requests use the same appearance schema.
@@ -198,9 +200,9 @@ Appearance is a snapshot for that factory request:
 
 - Copy/decode appearance data during the factory call, like the rest of the borrowed context.
 - Version 1 has no appearance subscriptions or update callbacks.
-- Later lifecycle work defines when changed preferences recreate mounts; no recreation timing is specified here.
+- Settings debounces continuous appearance edits before recreating native previews; other context/identity changes deliberately remount. Secure presentation lifecycle remains deferred.
 
-In phase 3, the host will resolve OS availability before supplying appearance: when a requested glass treatment is unsupported, it passes `"blur"` instead. The helper does not need to select that OS fallback itself. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
+The Settings host resolves OS availability before supplying appearance: Liquid Glass requires macOS 26; frosted glass uses the already-available visual-effect material baseline. When a requested glass treatment is unsupported, it passes `"blur"` instead, preserving the requested preference. The helper does not need to select that OS fallback itself. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
 
 The optional Swift helper's signature and implementation are deferred convenience work, not a prerequisite for completing the ABI definitions. This contract does not implement the helper or promise secure-window compatibility for a material.
 

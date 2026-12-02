@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 Harsh Vardhan Goswami (@theboringhumane).
+// Attribution applies to the extension platform contributions.
+
+import AppKit
+import XCTest
+#if canImport(Defaults)
+import Defaults
+#endif
+@testable import boringNotch
+
+@MainActor
+private final class EditorStorage {
+    var data: Data?
+    var writes = 0
+    init(_ value: LockScreenWidgetConfiguration = .init(enabled: true)) throws {
+        data = try value.encodedForStorage()
+    }
+    func load() throws -> LockScreenWidgetConfiguration { try .decodeStored(data) }
+    func save(_ value: LockScreenWidgetConfiguration) throws {
+        data = try value.encodedForStorage()
+        writes += 1
+    }
+}
+
+@MainActor
+private final class EditorProvider: LockScreenWidgetProvider {
+    var returnsContent = true
+    func lockScreenWidgetController(id: String, context: LockScreenWidgetContext,
+                                    expected: LockScreenWidgetDescriptor) -> NSViewController? {
+        returnsContent ? NSViewController() : nil
+    }
+}
+
+@MainActor
+final class LockScreenWidgetEditorTests: XCTestCase {
+    private let identity = LockScreenWidgetIdentity(providerID: "provider", widgetID: "widget")
+    private let center = LockScreenWidgetCenter(x: 0.15, y: 0.5)
+
+    @MainActor
+    private func fixture(storage: EditorStorage, noDisplay: Bool = false)
+        -> (LockScreenWidgetEditor, LockScreenWidgetRegistry, EditorProvider) {
+        let registry = LockScreenWidgetRegistry()
+        let provider = EditorProvider()
+        publish(registry, provider)
+        let display = LockScreenWidgetDisplay(displayUUID: UUID().uuidString, displayID: 1,
+            isBuiltIn: true, isMain: true, frame: CGRect(x: -1000, y: 200, width: 1000, height: 1000))
+        let editor = LockScreenWidgetEditor(registry: registry,
+            capabilities: .init(liquidGlass: false, frostedGlass: true),
+            display: { noDisplay ? nil : display }, load: { try storage.load() }, save: { try storage.save($0) })
+        return (editor, registry, provider)
+    }
+
+    @MainActor
+    private func publish(_ registry: LockScreenWidgetRegistry, _ provider: EditorProvider) {
+        registry.replace(providerID: identity.providerID, snapshot: .init(lockScreenWidgets: [
+            .init(id: identity.widgetID, title: "Widget", variants: [
+                .init(id: "small", title: "Small", width: 100, height: 80),
+                .init(id: "large", title: "Large", width: 480, height: 280)
+            ])
+        ]), source: provider, provenance: .extension)
+    }
+
+    @MainActor
+    private func add(_ editor: LockScreenWidgetEditor) throws {
+        let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+        XCTAssertTrue(editor.drop(token: token, center: center))
+    }
+
+    func testValidDropPersistsAndMoveKeepsIdentity() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, registry, _) = fixture(storage: storage)
+            XCTAssertEqual(registry.offerings.first?.provenance, .extension)
+            try add(editor)
+            XCTAssertEqual(storage.writes, 1)
+            XCTAssertEqual(try storage.load().placements.first?.center, center)
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+            let next = LockScreenWidgetCenter(x: 0.16, y: 0.5)
+            XCTAssertTrue(editor.evaluate(token: token, center: next)?.reasons.isEmpty == true,
+                          "Moving must exclude the old footprint")
+            XCTAssertTrue(editor.drop(token: token, center: next))
+            XCTAssertEqual(try storage.load().placements.count, 1)
+            XCTAssertEqual(try storage.load().placements.first?.center, next)
+        }
+    }
+
+    func testOffcenterMoveUsesSameAnchorForHoverAndAsyncDropAtEveryScale() async throws {
+        try await MainActor.run {
+            // Left/bottom inset and clock edge: exact touching is valid, crossing is not.
+            let cases: [(LockScreenWidgetCenter, Bool)] = [
+                (.init(x: 0.085, y: 0.5), true), (.init(x: 0.084, y: 0.5), false),
+                (.init(x: 0.15, y: 0.15), true), (.init(x: 0.15, y: 0.149), false),
+                (.init(x: 0.5, y: 0.62), true), (.init(x: 0.5, y: 0.621), false)
+            ]
+            for scale in [0.25, 0.5, 1.5] {
+                for (target, valid) in cases {
+                    let storage = try EditorStorage()
+                    let (editor, _, _) = fixture(storage: storage)
+                    try add(editor)
+                    let frame = try XCTUnwrap(editor.selectedDisplay).frame
+                    let transform = try XCTUnwrap(LockScreenWidgetCanvasTransform(
+                        displayFrame: frame, canvasOrigin: CGPoint(x: 17, y: 29), scale: scale))
+                    // Grab 30 display points right and 20 above center. In Y-down
+                    // source/canvas points this is (+30 * scale, -20 * scale).
+                    let sourceGrab = CGSize(width: 30 * scale, height: -20 * scale)
+                    let offset = CGSize(width: sourceGrab.width / scale, height: -sourceGrab.height / scale)
+                    let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small",
+                                                             moving: true, pointerOffset: offset))
+                    let pointer = transform.canvasPoint(fromGlobal: CGPoint(
+                        x: frame.minX + target.x * frame.width + offset.width,
+                        y: frame.minY + target.y * frame.height + offset.height))
+                    let hoverCenter = try XCTUnwrap(editor.center(token: token, canvasPointer: pointer, transform: transform))
+                    XCTAssertEqual(hoverCenter.x, target.x, accuracy: 1e-12)
+                    XCTAssertEqual(hoverCenter.y, target.y, accuracy: 1e-12)
+                    editor.updateHover(center: hoverCenter)
+                    let hover = try XCTUnwrap(editor.hover)
+                    XCTAssertEqual(hover.eligible != nil, valid)
+                    let commitCenter = try XCTUnwrap(editor.center(token: token, canvasPointer: pointer, transform: transform))
+                    XCTAssertEqual(editor.evaluate(token: token, center: commitCenter), hover)
+                    XCTAssertTrue(editor.beginDrop(token: token))
+                    editor.dragSessionEnded(token: token)
+                    editor.completeDrop(token: token,
+                        data: try JSONEncoder().encode(LockScreenWidgetDragPayload(token: token)), error: nil,
+                        center: commitCenter, trash: false)
+                    let saved = try XCTUnwrap(storage.load().placements.first).center
+                    XCTAssertEqual(saved.x, valid ? target.x : center.x, accuracy: 1e-12)
+                    XCTAssertEqual(saved.y, valid ? target.y : center.y, accuracy: 1e-12)
+                    XCTAssertEqual(storage.writes, valid ? 2 : 1)
+                    XCTAssertNil(editor.activeToken)
+                    XCTAssertNil(editor.hover)
+                    XCTAssertNil(editor.center(token: token, canvasPointer: pointer, transform: transform))
+                }
+            }
+        }
+    }
+
+    func testShelfAddIsCenterAnchoredRegardlessOfThumbnailGrabAndCanvasScale() async throws {
+        try await MainActor.run {
+            for scale in [0.25, 0.5, 1.5] {
+                let storage = try EditorStorage()
+                let (editor, _, _) = fixture(storage: storage)
+                let frame = try XCTUnwrap(editor.selectedDisplay).frame
+                let transform = try XCTUnwrap(LockScreenWidgetCanvasTransform(
+                    displayFrame: frame, canvasOrigin: .zero, scale: scale))
+                let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small",
+                    moving: false, pointerOffset: CGSize(width: 50, height: -30)))
+                let pointer = transform.canvasPoint(fromGlobal: CGPoint(
+                    x: frame.minX + center.x * frame.width, y: frame.minY + center.y * frame.height))
+                let resolved = try XCTUnwrap(editor.center(token: token, canvasPointer: pointer, transform: transform))
+                XCTAssertEqual(resolved.x, center.x, accuracy: 1e-12)
+                XCTAssertEqual(resolved.y, center.y, accuracy: 1e-12)
+                editor.updateHover(center: resolved)
+                XCTAssertNotNil(editor.hover?.eligible)
+                XCTAssertTrue(editor.drop(token: token, center: resolved))
+                XCTAssertEqual(try storage.load().placements.first?.center, resolved)
+            }
+        }
+    }
+
+    func testInvalidDropAndCancelLeaveStorageUntouched() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            let before = storage.data
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+            let invalid = LockScreenWidgetCenter(x: 0.5, y: 0.8)
+            editor.updateHover(center: invalid)
+            XCTAssertTrue(editor.hover?.reasons.contains(.predictedClock) == true)
+            XCTAssertFalse(editor.drop(token: token, center: invalid))
+            XCTAssertEqual(storage.data, before)
+            XCTAssertEqual(storage.writes, 0)
+            let canceled = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+            editor.dismiss()
+            XCTAssertFalse(editor.drop(token: canceled, center: center))
+            XCTAssertFalse(editor.drop(token: UUID(), center: center))
+            XCTAssertEqual(storage.writes, 0)
+        }
+    }
+
+    func testNativeSessionEndClearsHoverAndRejectsOldToken() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            // Both Escape and an outside/unhandled release arrive at the same source callback.
+            for _ in 0..<2 {
+                let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+                editor.updateHover(center: center)
+                XCTAssertNotNil(editor.hover)
+                editor.dragSessionEnded(token: token)
+                XCTAssertNil(editor.activeToken)
+                XCTAssertNil(editor.hover)
+                XCTAssertFalse(editor.drop(token: token, center: center))
+            }
+            XCTAssertEqual(storage.writes, 0)
+        }
+    }
+
+    func testPendingDropSurvivesNativeEndUntilPayloadCallback() async throws {
+        try await MainActor.run {
+            for endsFirst in [true, false] {
+                let storage = try EditorStorage()
+                let (editor, _, _) = fixture(storage: storage)
+                let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+                XCTAssertTrue(editor.beginDrop(token: token))
+                if endsFirst {
+                    editor.dragSessionEnded(token: token)
+                    XCTAssertEqual(editor.activeToken, token)
+                }
+                editor.completeDrop(token: token,
+                    data: try JSONEncoder().encode(LockScreenWidgetDragPayload(token: token)), error: nil,
+                    center: center, trash: false)
+                if !endsFirst { editor.dragSessionEnded(token: token) }
+                XCTAssertNil(editor.activeToken)
+                XCTAssertNil(editor.hover)
+                XCTAssertEqual(storage.writes, 1)
+            }
+        }
+    }
+
+    func testPayloadFailureRetiresOnlyItsSession() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            let mismatched = try JSONEncoder().encode(LockScreenWidgetDragPayload(token: UUID()))
+            for (data, error) in [(nil, nil), (Data("corrupt".utf8), nil), (mismatched, nil),
+                                  (mismatched, LockScreenWidgetValidationError.invalidValue)] as [(Data?, Error?)] {
+                let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+                editor.updateHover(center: center)
+                XCTAssertTrue(editor.beginDrop(token: token))
+                editor.dragSessionEnded(token: token)
+                let loaded = error == nil ? data : try JSONEncoder().encode(LockScreenWidgetDragPayload(token: token))
+                editor.completeDrop(token: token, data: loaded, error: error, center: center, trash: false)
+                XCTAssertNil(editor.activeToken)
+                XCTAssertNil(editor.hover)
+            }
+            let old = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+            XCTAssertTrue(editor.beginDrop(token: old))
+            let newer = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+            editor.updateHover(center: center)
+            editor.dragSessionEnded(token: old)
+            editor.completeDrop(token: old,
+                data: try JSONEncoder().encode(LockScreenWidgetDragPayload(token: old)), error: nil,
+                center: center, trash: false)
+            editor.completeDrop(token: old, data: nil, error: nil, center: center, trash: false)
+            XCTAssertFalse(editor.drop(token: old, center: center))
+            XCTAssertFalse(editor.trash(token: old))
+            XCTAssertEqual(editor.activeToken, newer)
+            XCTAssertNotNil(editor.hover)
+            XCTAssertEqual(storage.writes, 0)
+        }
+    }
+
+    func testUnreadableDataInjectedBeforeEditDisablesEditorWithoutWriting() async throws {
+        try await MainActor.run {
+            for data in [Data("corrupt".utf8), try JSONEncoder().encode(LockScreenWidgetConfiguration(version: 999))] {
+                let storage = try EditorStorage()
+                let (editor, _, _) = fixture(storage: storage)
+                _ = editor.beginDrag(identity: identity, variantID: "small", moving: false)
+                editor.updateHover(center: center)
+                storage.data = data
+                editor.setEnabled(false)
+                XCTAssertNil(editor.configuration)
+                XCTAssertNil(editor.activeToken)
+                XCTAssertNil(editor.hover)
+                XCTAssertTrue(editor.error?.contains("Cannot load widget configuration") == true)
+                XCTAssertEqual(storage.data, data)
+                XCTAssertEqual(storage.writes, 0)
+            }
+        }
+    }
+
+    func testDuplicateAndStaleSourceRejected() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, registry, _) = fixture(storage: storage)
+            try add(editor)
+            XCTAssertNil(editor.beginDrag(identity: identity, variantID: "large", moving: false))
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+            publish(registry, EditorProvider())
+            XCTAssertFalse(editor.drop(token: token, center: center))
+            XCTAssertEqual(storage.writes, 1)
+            XCTAssertEqual(try storage.load().placements.count, 1)
+        }
+    }
+
+    func testUnavailablePlacementRetainedSelectableAndRemovableOnlyByTrashDrop() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, registry, _) = fixture(storage: storage)
+            try add(editor)
+            registry.remove(providerID: identity.providerID)
+            XCTAssertEqual(editor.snapshot().placements.first?.reasons, [.unavailable])
+            XCTAssertEqual(storage.writes, 1)
+            editor.selection = identity
+            XCTAssertEqual(storage.writes, 1, "Selecting alone must not delete")
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+            XCTAssertTrue(editor.trash(token: token))
+            XCTAssertNil(editor.selection)
+            XCTAssertTrue(try storage.load().placements.isEmpty)
+            XCTAssertEqual(storage.writes, 2)
+        }
+    }
+
+    func testDisappearanceDuringDragRejectsDropWithoutDeleting() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, registry, _) = fixture(storage: storage)
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+            registry.remove(providerID: identity.providerID)
+            XCTAssertFalse(editor.drop(token: token, center: center))
+            XCTAssertEqual(storage.writes, 0)
+        }
+    }
+
+    func testInvalidEnlargedVariantRejectedAtOriginalPosition() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            try add(editor)
+            let before = storage.data
+            XCTAssertFalse(editor.changeVariant(identity: identity, variantID: "large"))
+            XCTAssertEqual(storage.data, before)
+            XCTAssertEqual(editor.configuration?.placements.first?.variantID, "small")
+            XCTAssertEqual(editor.configuration?.placements.first?.center, center)
+            XCTAssertTrue(editor.error?.contains("Previous variant and position retained") == true)
+        }
+    }
+
+    func testValidVariantChangePersistsWithoutMoving() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+            let position = LockScreenWidgetCenter(x: 0.5, y: 0.52)
+            XCTAssertTrue(editor.drop(token: token, center: position))
+            XCTAssertTrue(editor.changeVariant(identity: identity, variantID: "large"))
+            XCTAssertEqual(try storage.load().placements.first?.variantID, "large")
+            XCTAssertEqual(try storage.load().placements.first?.center, position)
+            XCTAssertEqual(storage.writes, 2)
+        }
+    }
+
+    func testSaveFailureLeavesEditorAndStorageUnchanged() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let editor = LockScreenWidgetEditor(registry: LockScreenWidgetRegistry(), display: { nil },
+                load: { try storage.load() }, save: { _ in throw LockScreenWidgetValidationError.invalidValue })
+            let before = editor.configuration
+            editor.setEnabled(false)
+            XCTAssertEqual(editor.configuration, before)
+            XCTAssertEqual(try storage.load(), before)
+            XCTAssertNotNil(editor.error)
+            XCTAssertEqual(storage.writes, 0)
+        }
+    }
+
+    func testCorruptAndFutureDataCannotBeOverwritten() async throws {
+        try await MainActor.run {
+            for data in [Data("corrupt".utf8), try JSONEncoder().encode(LockScreenWidgetConfiguration(version: 999))] {
+                let storage = try EditorStorage()
+                storage.data = data
+                let (editor, _, _) = fixture(storage: storage)
+                XCTAssertNil(editor.configuration)
+                XCTAssertNotNil(editor.error)
+                editor.setEnabled(true)
+                editor.setAppearance(.default)
+                XCTAssertNil(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+                XCTAssertEqual(storage.writes, 0)
+                XCTAssertEqual(storage.data, data)
+            }
+        }
+    }
+
+    #if canImport(Defaults)
+    func testDefaultsStorageToggleIndependenceAndCorruptionProtection() async throws {
+        try await MainActor.run {
+            let name = "LockScreenEditorTests.\(UUID().uuidString)"
+            let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { suite.removePersistentDomain(forName: name) }
+            let key = Defaults.Key<Data?>("lockScreenWidgetConfiguration", default: nil, suite: suite)
+            let notch = Defaults.Key<Bool>("showOnLockScreen", default: false, suite: suite)
+            let editor = LockScreenWidgetEditor(registry: LockScreenWidgetRegistry(), display: { nil },
+                load: { try LockScreenWidgetConfigurationStore.load(key: key) },
+                save: { try LockScreenWidgetConfigurationStore.save($0, key: key) })
+            XCTAssertFalse(editor.configuration?.enabled ?? true)
+            Defaults[notch] = true
+            editor.reload()
+            XCTAssertFalse(editor.configuration?.enabled ?? true)
+            editor.setEnabled(true)
+            XCTAssertTrue(Defaults[notch])
+            Defaults[notch] = false
+            editor.reload()
+            XCTAssertTrue(editor.configuration?.enabled == true)
+            editor.setEnabled(false)
+            XCTAssertFalse(Defaults[notch])
+            for corrupt in ["wrong type", Data("corrupt".utf8)] as [Any] {
+                suite.set(corrupt, forKey: key.name)
+                editor.reload()
+                XCTAssertNil(editor.configuration)
+                editor.setEnabled(true)
+                if let expected = corrupt as? Data {
+                    XCTAssertEqual(suite.data(forKey: key.name), expected)
+                } else {
+                    XCTAssertEqual(suite.string(forKey: key.name), "wrong type")
+                }
+            }
+        }
+    }
+    #endif
+
+    func testGlobalOffPersistsArrangementAndDoesNotTouchNotchPreference() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            try add(editor)
+            let placements = editor.configuration?.placements
+            // Notch preference deliberately has no route through the widget transaction.
+            editor.setEnabled(false)
+            XCTAssertEqual(editor.configuration?.placements, placements)
+            XCTAssertTrue(editor.snapshot().placements.first?.reasons.contains(.disabled) == true)
+            XCTAssertNil(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+            editor.setEnabled(true)
+            XCTAssertEqual(editor.configuration?.placements, placements)
+            XCTAssertEqual(storage.writes, 3)
+            XCTAssertFalse(LockScreenWidgetConfiguration().enabled)
+        }
+    }
+
+    func testExternalChangeReloadAndConcurrentWriteProtection() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            var external = try storage.load()
+            external.requestedAppearance.material = .solid
+            storage.data = try external.encodedForStorage()
+            editor.setEnabled(false)
+            XCTAssertEqual(editor.configuration, external)
+            XCTAssertEqual(storage.writes, 0)
+            storage.data = Data("bad".utf8)
+            editor.reload()
+            XCTAssertNil(editor.configuration)
+            XCTAssertEqual(storage.writes, 0)
+        }
+    }
+
+    func testNoDisplayNeverPermitsDrop() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage, noDisplay: true)
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+            XCTAssertEqual(editor.evaluate(token: token, center: center)?.reasons, [.noDisplay])
+            XCTAssertFalse(editor.drop(token: token, center: center))
+            XCTAssertEqual(storage.writes, 0)
+        }
+    }
+
+    func testEditorAndFutureConsumerShareSnapshotAndMountIdentityIncludingNullFactory() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, registry, provider) = fixture(storage: storage)
+            try add(editor)
+            let saved = try storage.load()
+            let consumer = LockScreenWidgetPresentationResolver.resolve(configuration: saved,
+                offerings: registry.offerings, display: editor.selectedDisplay, policy: editor.policy,
+                capabilities: editor.capabilities)
+            XCTAssertEqual(editor.snapshot(), consumer)
+            let presentation = try XCTUnwrap(editor.snapshot(preview: true).eligible.first)
+            let previewID = try XCTUnwrap(presentation.mountIdentity(in: registry, purpose: .preview))
+            let lockedID = try XCTUnwrap(consumer.eligible.first?.mountIdentity(in: registry, purpose: .lockScreen))
+            XCTAssertEqual(previewID.widget, lockedID.widget)
+            XCTAssertEqual(previewID.generation, lockedID.generation)
+            XCTAssertEqual(previewID.context.contentSize, lockedID.context.contentSize)
+            XCTAssertEqual(previewID.context.appearance, lockedID.context.appearance)
+            provider.returnsContent = false
+            let container = registry.mount(previewID)
+            XCTAssertNil(container.content)
+            XCTAssertEqual(storage.writes, 1)
+            XCTAssertEqual(try storage.load(), saved)
+        }
+    }
+
+    func testContinuousAppearanceChangesDebouncePreviewOnly() async throws {
+        let (editor, storage) = try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            var appearance = LockScreenWidgetAppearance.default
+            appearance.material = .liquidGlass
+            editor.setAppearance(appearance)
+            appearance.tint = .init(red: 0.2, green: 0.3, blue: 0.4, alpha: 0.5)
+            editor.setAppearance(appearance)
+            XCTAssertEqual(editor.previewAppearance, .default)
+            XCTAssertEqual(editor.configuration?.requestedAppearance, appearance)
+            return (editor, storage)
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        try await MainActor.run {
+            XCTAssertEqual(editor.previewAppearance, try storage.load().requestedAppearance)
+            XCTAssertEqual(editor.capabilities.resolve(editor.previewAppearance).material, .blur)
+            XCTAssertEqual(try storage.load().requestedAppearance.material, .liquidGlass)
+            XCTAssertEqual(storage.writes, 2)
+        }
+    }
+}

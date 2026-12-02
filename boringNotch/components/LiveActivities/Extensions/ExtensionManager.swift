@@ -499,7 +499,8 @@ final class ExtensionManager: ObservableObject {
         guard let runtime = runtimes[id] else { return }
         do {
             let snapshot = try runtime.lockScreenWidgetSnapshot()
-            LockScreenWidgetRegistry.shared.replace(providerID: id, snapshot: snapshot, source: runtime)
+            LockScreenWidgetRegistry.shared.replace(providerID: id, snapshot: snapshot, source: runtime,
+                                                    provenance: .extension)
         } catch {
             LockScreenWidgetRegistry.shared.remove(providerID: id)
             message = "\(runtime.manifest.name) published invalid lock-screen widgets."

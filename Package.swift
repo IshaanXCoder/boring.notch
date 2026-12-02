@@ -17,7 +17,7 @@ let package = Package(
             dependencies: ["boringNotch"],
             path: "boringNotchTests/LockScreenWidgets",
             sources: ["LockScreenWidgetTests.swift", "LockScreenWidgetRegistryTests.swift",
-                      "LockScreenWidgetPresentationTests.swift"]
+                      "LockScreenWidgetPresentationTests.swift", "LockScreenWidgetEditorTests.swift"]
         ),
         .target(
             name: "boringNotch",

@@ -42,10 +42,17 @@ struct LockScreenWidgetAppearance: Codable, Hashable, Sendable {
     }
 }
 
-/// Injected capabilities only; this does not claim support on any real OS yet.
+/// Availability only; this does not establish physical secure-window rendering.
 struct LockScreenWidgetMaterialCapabilities {
     let liquidGlass: Bool
     let frostedGlass: Bool
+
+    static var current: Self {
+        if #available(macOS 26, *) {
+            return Self(liquidGlass: true, frostedGlass: true)
+        }
+        return Self(liquidGlass: false, frostedGlass: true)
+    }
 
     func resolve(_ requested: LockScreenWidgetAppearance) -> LockScreenWidgetAppearance {
         var resolved = requested
