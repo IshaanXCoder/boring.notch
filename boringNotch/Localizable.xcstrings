@@ -216,6 +216,36 @@
         }
       }
     },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ · %lld × %lld pt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$lld × %3$lld pt"
+          }
+        }
+      }
+    },
+    "%@ / %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ / %2$@"
+          }
+        }
+      }
+    },
     "%@ / month" : {
 
     },
@@ -410,6 +440,16 @@
         }
       }
     },
+    "%@. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@. %2$@"
+          }
+        }
+      }
+    },
     "%@x" : {
       "comment" : "Animation speed multiplier.",
       "localizations" : {
@@ -469,6 +509,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld"
+          }
+        }
+      }
+    },
+    "%lld × %lld pt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld × %2$lld pt"
           }
         }
       }
@@ -578,6 +628,9 @@
           }
         }
       }
+    },
+    "Aa" : {
+
     },
     "About" : {
       "localizations" : {
@@ -2245,6 +2298,9 @@
       },
       "shouldTranslate" : false
     },
+    "Approximate host samples, not a promise of physical material rendering. Providers own their content and may override appearance requirements. Solid uses 95% tint alpha; Clear has no background." : {
+
+    },
     "Apps" : {
       "localizations" : {
         "es" : {
@@ -2290,6 +2346,12 @@
           }
         }
       }
+    },
+    "Arrange widget previews for the selected display. This editor does not reproduce the system lock screen." : {
+
+    },
+    "Arrangement" : {
+
     },
     "Audio is processed locally for the visualizer and never recorded, stored, or shared." : {
       "localizations" : {
@@ -10386,6 +10448,15 @@
         }
       }
     },
+    "Drag the selected placed widget here to delete it" : {
+
+    },
+    "Drag to add. One placement per provider/widget." : {
+
+    },
+    "Drag to position. Select a widget, then drag it to Trash to remove it. Escape or an empty canvas click dismisses selection. The grid is visual only." : {
+
+    },
     "Drop a ZIP or .bnplugin bundle here, or choose a file." : {
 
     },
@@ -11344,6 +11415,9 @@
         }
       }
     },
+    "Enable lock screen widgets" : {
+
+    },
     "Enable Real-Time Audio" : {
       "localizations" : {
         "fr" : {
@@ -12055,6 +12129,9 @@
           }
         }
       }
+    },
+    "Extension" : {
+
     },
     "Extensions" : {
       "localizations" : {
@@ -14962,6 +15039,9 @@
         }
       }
     },
+    "Illustrative canvas — no valid selected display; drops unavailable" : {
+
+    },
     "Image Actions" : {
       "comment" : "Context menu item: Image Actions",
       "localizations" : {
@@ -16382,7 +16462,16 @@
         }
       }
     },
+    "Live clock and local account are passive visual references, not authentication controls or exact system positions. Reserved areas and inset limits still apply, even though their outlines are hidden." : {
+
+    },
     "Loading extensions…" : {
+
+    },
+    "Local user" : {
+
+    },
+    "Lock Screen" : {
 
     },
     "Looking for devices…" : {
@@ -19793,6 +19882,9 @@
 
     },
     "No matching extensions" : {
+
+    },
+    "No registered widget offerings. Enabled providers appear here when they publish widgets." : {
 
     },
     "Normalize gesture direction" : {
@@ -23877,6 +23969,9 @@
     "Refreshing extensions…" : {
 
     },
+    "Registered offerings" : {
+
+    },
     "Release name" : {
       "localizations" : {
         "cs" : {
@@ -25055,6 +25150,12 @@
         }
       }
     },
+    "Request %@" : {
+
+    },
+    "Requested %@ is retained. Preview uses Blur on this OS." : {
+
+    },
     "Requirements" : {
 
     },
@@ -25901,6 +26002,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "揀邊個程序嚟負責系統控制。 BetterDisplay 同 Lunar 都需要各自嘅 app 已經安裝同埋正喺運行。"
+          }
+        }
+      }
+    },
+    "Selected display · %lld × %lld pt" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Selected display · %1$lld × %2$lld pt"
           }
         }
       }
@@ -29972,6 +30083,9 @@
     "The store couldn’t refresh" : {
 
     },
+    "Theme preferences" : {
+
+    },
     "Time to Full Charge: %@" : {
       "localizations" : {
         "de" : {
@@ -30248,6 +30362,9 @@
           }
         }
       }
+    },
+    "Tint (including alpha)" : {
+
     },
     "Tint progress bar with accent color" : {
       "extractionState" : "stale",
@@ -30598,6 +30715,9 @@
         }
       }
     },
+    "Trash" : {
+
+    },
     "Try a different name, developer, or category." : {
 
     },
@@ -30721,6 +30841,15 @@
           }
         }
       }
+    },
+    "Unavailable · editor placeholder" : {
+
+    },
+    "Unavailable provider/widget. Drag this placeholder to Trash to remove it." : {
+
+    },
+    "Unavailable: %@" : {
+
     },
     "Uninstall" : {
       "extractionState" : "stale",
@@ -32042,6 +32171,9 @@
           }
         }
       }
+    },
+    "Variant" : {
+
     },
     "Version" : {
       "localizations" : {

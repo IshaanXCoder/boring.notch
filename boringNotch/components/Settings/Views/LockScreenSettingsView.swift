@@ -4,6 +4,7 @@
 
 import AppKit
 import Defaults
+import OpenDirectory
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,6 +20,9 @@ struct LockScreenSettingsView: View {
         save: { try LockScreenWidgetConfigurationStore.save($0) })
     @State private var providerID: String?
     @State private var displayRevision = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var trashHoverToken: UUID?
+    @State private var trashFeedbackToken: UUID?
 
     var body: some View {
         Form {
@@ -31,7 +35,7 @@ struct LockScreenSettingsView: View {
                 Toggle("Enable lock screen widgets", isOn: Binding(
                     get: { editor.configuration?.enabled ?? false }, set: { editor.setEnabled($0) }))
                     .disabled(editor.configuration == nil)
-                Text("Arrange previews here. Standalone widgets are not yet presented on the secure lock screen.")
+                Text("Arrange widget previews for the selected display. This editor does not reproduce the system lock screen.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let error = editor.error {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -39,14 +43,16 @@ struct LockScreenSettingsView: View {
                 }
             }
             if editor.configuration?.enabled == true {
-                appearanceSection
                 Section {
                     canvas
-                    Text("Predicted clock, authentication and inset guides are provisional, not measured system UI or a safety guarantee. Drag to position; select a widget to reveal the trash target, then drag it there to remove it. Escape or empty canvas dismisses selection.")
+                    Text("Live clock and local account are passive visual references, not authentication controls or exact system positions. Reserved areas and inset limits still apply, even though their outlines are hidden.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Drag to position. Select a widget, then drag it to Trash to remove it. Escape or an empty canvas click dismisses selection. The grid is visual only.")
                         .font(.caption).foregroundStyle(.secondary)
                     selectionControls
                 } header: { Text("Arrangement") }
                 Section { shelf } header: { Text("Registered offerings") }
+                appearanceSection
             }
         }
         .navigationTitle("Lock Screen")
@@ -55,8 +61,21 @@ struct LockScreenSettingsView: View {
             displayRevision += 1
             editor.cancelDrag()
         }
+        .onChange(of: editor.activeToken) { _, token in
+            trashHoverToken = nil
+            if token != nil { trashFeedbackToken = nil }
+        }
+        .task(id: trashFeedbackToken) {
+            guard let token = trashFeedbackToken else { return }
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            if trashFeedbackToken == token { trashFeedbackToken = nil }
+        }
         .onExitCommand { editor.dismiss() }
-        .onDisappear { editor.dismiss() }
+        .onDisappear {
+            editor.dismiss()
+            trashHoverToken = nil
+            trashFeedbackToken = nil
+        }
     }
 
     private var appearanceSection: some View {
@@ -134,12 +153,10 @@ struct LockScreenSettingsView: View {
                     Image(nsImage: LockScreenPreviewTemplate.image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                         .contentShape(Rectangle()).onTapGesture { editor.dismiss() }
-                    if let display, valid {
-                        guide(editor.policy.allowedFrame(on: display), transform: transform, title: "Permitted insets", color: .white)
-                        ForEach(Array(editor.policy.predictedExclusions(on: display).enumerated()), id: \.offset) { index, rect in
-                            guide(rect, transform: transform, title: index == 0 ? "9:41 · Predicted clock" : "Predicted authentication", color: .yellow)
-                        }
-                    }
+                    LockScreenPreviewGrid()
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    LockScreenPreviewReferences(policy: editor.policy)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                     ForEach(editor.snapshot().placements, id: \.placement.identity) { result in
                         placed(result, transform: transform)
                     }
@@ -151,14 +168,44 @@ struct LockScreenSettingsView: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(.white.opacity(0.12), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
                 .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(editor: editor, transform: transform, trash: false))
-                .overlay(alignment: .trailing) {
-                    if editor.selection != nil {
-                        Label("Trash", systemImage: "trash")
-                            .font(.caption).padding(10).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .bottomTrailing) {
+                    if editor.selection != nil || trashFeedbackToken != nil {
+                        let tilted = trashHoverToken == editor.activeToken && trashHoverToken != nil
+                        Image(systemName: "trash")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.red.opacity(0.9))
+                            .rotationEffect(.degrees(tilted && !reduceMotion ? -12 : 0))
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: tilted)
+                            .keyframeAnimator(initialValue: CGFloat.zero, trigger: trashFeedbackToken) { [reduceMotion] content, offset in
+                                content.offset(x: reduceMotion ? 0 : offset)
+                            } keyframes: { _ in
+                                let distance: CGFloat = trashFeedbackToken == nil ? 0 : 3
+                                LinearKeyframe(-distance, duration: 0.06)
+                                LinearKeyframe(distance, duration: 0.06)
+                                LinearKeyframe(-distance * 0.66, duration: 0.06)
+                                LinearKeyframe(distance * 0.66, duration: 0.06)
+                                LinearKeyframe(0, duration: 0.06)
+                            }
+                            .frame(width: 44, height: 44)
+                            .background(.red.opacity(tilted ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Trash")
                             .help("Drag the selected placed widget here to delete it")
-                            .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(editor: editor, transform: transform, trash: true))
+                            .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(
+                                editor: editor, transform: transform, trash: true,
+                                trashHoverChanged: { token, hovering in
+                                    if hovering, editor.activeToken == token { trashHoverToken = token }
+                                    else if trashHoverToken == token { trashHoverToken = nil }
+                                },
+                                trashDeleted: { token in trashFeedbackToken = token }))
+                            .padding(12)
                     }
                 }
             }
@@ -169,14 +216,6 @@ struct LockScreenSettingsView: View {
                     .font(.caption).foregroundStyle(hover.eligible == nil ? .red : .green)
             }
         }
-    }
-
-    private func guide(_ frame: CGRect, transform: LockScreenWidgetCanvasTransform, title: String, color: Color) -> some View {
-        let rect = transform.canvasRect(fromGlobal: frame)
-        return Rectangle().stroke(color.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3]))
-            .overlay(Text(title).font(.system(size: 9)).foregroundStyle(color))
-            .frame(width: rect.width, height: rect.height).position(x: rect.midX, y: rect.midY)
-            .allowsHitTesting(false).accessibilityLabel(title)
     }
 
     private func placed(_ result: LockScreenWidgetPlacementResolution, transform: LockScreenWidgetCanvasTransform) -> some View {
@@ -313,7 +352,7 @@ struct LockScreenSettingsView: View {
 
 /// Own the native source so Escape and releases outside our drop targets retire the token.
 @MainActor
-private struct WidgetDragSource: NSViewRepresentable {
+struct WidgetDragSource: NSViewRepresentable {
     let editor: LockScreenWidgetEditor
     let identity: LockScreenWidgetIdentity
     let variantID: String
@@ -327,9 +366,42 @@ private struct WidgetDragSource: NSViewRepresentable {
     final class SourceView: NSView, NSDraggingSource {
         var source: WidgetDragSource
         override var isFlipped: Bool { true }
+        // Settings allows background window dragging. A transparent NSView defaults
+        // to true here, letting AppKit move the window instead of delivering our drag.
+        override var mouseDownCanMoveWindow: Bool { false }
         private var mouseDownPoint: NSPoint?
         private var token: UUID?
         private var sessionEditor: LockScreenWidgetEditor?
+        // Opt in only while diagnosing Settings input. Bound output per native source,
+        // including layout churn; never install global event monitors or intercept events.
+        private static let diagnoseInput = ProcessInfo.processInfo.environment["BORING_NOTCH_WIDGET_INPUT_DEBUG"] == "1"
+        private var diagnosticBudget = 16
+        private var diagnosedBounds: NSRect?
+
+        private func diagnose(_ message: @autoclosure () -> String) {
+            guard Self.diagnoseInput, diagnosticBudget > 0 else { return }
+            diagnosticBudget -= 1
+            NSLog("[WidgetInput] %@/%@ moving=%@ %@", source.identity.providerID,
+                  source.identity.widgetID, String(source.moving), message())
+        }
+
+        override func layout() {
+            super.layout()
+            guard Self.diagnoseInput, diagnosedBounds != bounds else { return }
+            diagnosedBounds = bounds
+            // hitTest takes the receiver's *superview* coordinates. Query the entire
+            // hosting boundary, not just this view (which can mask ancestor failures).
+            let root = window?.contentView
+            let point = convert(NSPoint(x: bounds.midX, y: bounds.midY), to: root?.superview)
+            let receiver = root?.hitTest(point)
+            diagnose("layout frame=\(frame) bounds=\(bounds) window=\(window != nil) hidden=\(isHiddenOrHasHiddenAncestor) rootHit=\(receiver.map { String(describing: type(of: $0)) } ?? "nil") sourceHit=\(receiver === self)")
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            let receiver = super.hitTest(point)
+            if receiver === self { diagnose("hitTest reached source") }
+            return receiver
+        }
 
         init(source: WidgetDragSource) {
             self.source = source
@@ -338,9 +410,11 @@ private struct WidgetDragSource: NSViewRepresentable {
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
         override func mouseDown(with event: NSEvent) {
+            diagnose("mouseDown")
             mouseDownPoint = convert(event.locationInWindow, from: nil)
         }
         override func mouseUp(with event: NSEvent) {
+            diagnose("mouseUp selecting=\(mouseDownPoint != nil)")
             if mouseDownPoint != nil { source.select() }
             mouseDownPoint = nil
         }
@@ -348,12 +422,17 @@ private struct WidgetDragSource: NSViewRepresentable {
             guard let start = mouseDownPoint, token == nil else { return }
             let point = convert(event.locationInWindow, from: nil)
             guard hypot(point.x - start.x, point.y - start.y) >= 3 else { return }
+            diagnose("mouseDragged crossed threshold")
             mouseDownPoint = nil
             // The hit target is Y-down like the canvas; the session stores display-point Y-up offsets.
             let offset = CGSize(width: (start.x - bounds.midX) / source.canvasScale,
                                 height: (bounds.midY - start.y) / source.canvasScale)
             guard let token = source.editor.beginDrag(identity: source.identity, variantID: source.variantID,
-                                                      moving: source.moving, pointerOffset: offset) else { return }
+                                                      moving: source.moving, pointerOffset: offset) else {
+                diagnose("beginDrag rejected; error=\(source.editor.error ?? "none")")
+                return
+            }
+            diagnose("beginDrag accepted")
             guard let data = try? JSONEncoder().encode(LockScreenWidgetDragPayload(token: token)) else {
                 source.editor.cancelDrag(token: token)
                 return
@@ -376,12 +455,14 @@ private struct WidgetDragSource: NSViewRepresentable {
             // center the thumbnail under the pointer (its size is not the canvas widget size).
             let anchor = source.moving ? start : CGPoint(x: bounds.midX, y: bounds.midY)
             draggingItem.setDraggingFrame(bounds.offsetBy(dx: point.x - anchor.x, dy: point.y - anchor.y), contents: image)
+            diagnose("starting native dragging session")
             beginDraggingSession(with: [draggingItem], event: event, source: self)
         }
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
             context == .withinApplication ? .move : []
         }
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            diagnose("native session ended operation=\(operation.rawValue)")
             if let token { sessionEditor?.dragSessionEnded(token: token) }
             token = nil
             sessionEditor = nil
@@ -394,24 +475,54 @@ private struct WidgetEditorDrop: DropDelegate {
     let editor: LockScreenWidgetEditor
     let transform: LockScreenWidgetCanvasTransform
     let trash: Bool
+    var trashHoverChanged: ((UUID, Bool) -> Void)?
+    var trashDeleted: ((UUID) -> Void)?
+
+    // Evaluate only to identify the authorized moving source; trash bypasses geometry.
+    private func selectedPlacement(token: UUID) -> LockScreenWidgetPlacement? {
+        guard let selected = editor.selection,
+              let placement = editor.configuration?.placements.first(where: { $0.identity == selected }),
+              editor.evaluate(token: token, center: placement.center)?.placement.identity == selected else { return nil }
+        return placement
+    }
 
     func validateDrop(info: DropInfo) -> Bool { editor.activeToken != nil && info.hasItemsConforming(to: [widgetDragType]) }
+    func dropEntered(info: DropInfo) { updateTrashHover() }
+    private func updateTrashHover() {
+        guard trash, let token = editor.activeToken else { return }
+        editor.clearHover()
+        trashHoverChanged?(token, selectedPlacement(token: token) != nil)
+    }
     func dropUpdated(info: DropInfo) -> DropProposal? {
+        updateTrashHover()
         if !trash, let token = editor.activeToken,
-           let center = editor.center(token: token, canvasPointer: info.location, transform: transform) {
+           let center = LockScreenWidgetSnapping.center(editor: editor, token: token, canvasPointer: info.location,
+                                                       transform: transform, trash: trash) {
             editor.updateHover(center: center)
         }
         return DropProposal(operation: .move)
     }
-    func dropExited(info: DropInfo) { editor.clearHover() }
+    func dropExited(info: DropInfo) {
+        editor.clearHover()
+        if trash, let token = editor.activeToken { trashHoverChanged?(token, false) }
+    }
     func performDrop(info: DropInfo) -> Bool {
+        if trash, let token = editor.activeToken { trashHoverChanged?(token, false) }
         guard let provider = info.itemProviders(for: [widgetDragType]).first,
               let expected = editor.activeToken,
-              let location = editor.center(token: expected, canvasPointer: info.location, transform: transform),
+              let location = LockScreenWidgetSnapping.center(editor: editor, token: expected, canvasPointer: info.location,
+                                                            transform: transform, trash: trash),
               editor.beginDrop(token: expected) else { return false }
         provider.loadDataRepresentation(forTypeIdentifier: widgetDragType.identifier) { data, error in
             Task { @MainActor in
+                // A late payload must neither clear hover nor animate a newer drag.
+                guard editor.activeToken == expected else { return }
+                let before = trash ? selectedPlacement(token: expected) : nil
                 editor.completeDrop(token: expected, data: data, error: error, center: location, trash: trash)
+                if let before, editor.error == nil, let after = editor.configuration,
+                   !after.placements.contains(where: { $0.identity == before.identity }) {
+                    trashDeleted?(expected)
+                }
             }
         }
         return true
@@ -430,15 +541,115 @@ private extension LockScreenWidgetMaterial {
     }
 }
 
+/// Decorative only: spacing is in canvas points and does not participate in snapping.
+private struct LockScreenPreviewGrid: View {
+    var body: some View {
+        Canvas { context, size in
+            var grid = Path()
+            for x in stride(from: size.width / 2, through: size.width, by: 32) {
+                for column in [x, size.width - x] where abs(column - size.width / 2) > 1 {
+                    grid.move(to: CGPoint(x: column, y: 0))
+                    grid.addLine(to: CGPoint(x: column, y: size.height))
+                }
+            }
+            for y in stride(from: size.height / 2, through: size.height, by: 32) {
+                for row in [y, size.height - y] where abs(row - size.height / 2) > 1 {
+                    grid.move(to: CGPoint(x: 0, y: row))
+                    grid.addLine(to: CGPoint(x: size.width, y: row))
+                }
+            }
+            context.stroke(grid, with: .color(.white.opacity(0.065)), lineWidth: 0.5)
+            var axes = Path()
+            axes.move(to: CGPoint(x: size.width / 2, y: 0))
+            axes.addLine(to: CGPoint(x: size.width / 2, y: size.height))
+            axes.move(to: CGPoint(x: 0, y: size.height / 2))
+            axes.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+            context.stroke(axes, with: .color(.white.opacity(0.28)), lineWidth: 1)
+        }
+    }
+}
+
+@MainActor
+private struct LockScreenPreviewReferences: View {
+    let policy: LockScreenWidgetGeometryPolicy
+    // The local directory is queried once, never from the clock's timeline closure.
+    private let account = LockScreenPreviewAccount.current
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            let scale = size.height / 900
+            TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                VStack(spacing: 0) {
+                    Text(timeline.date, format: .dateTime.weekday(.wide).month(.wide).day())
+                        .font(.system(size: 30 * scale, weight: .medium))
+                    Text(timeline.date, format: .dateTime.hour().minute())
+                        .font(.system(size: 126 * scale, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .position(x: size.width * policy.predictedClock.midX,
+                          y: size.height * policy.predictedClock.midY)
+            }
+            VStack(spacing: 12 * scale) {
+                Group {
+                    if let image = account.image {
+                        Image(nsImage: image).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .resizable().scaledToFit().foregroundStyle(.white.opacity(0.75))
+                    }
+                }
+                .frame(width: 90 * scale, height: 90 * scale)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.2), lineWidth: 1))
+                Text(account.name)
+                    .font(.system(size: 24 * scale, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .frame(maxWidth: size.width * policy.predictedAuthentication.width)
+            }
+            .position(x: size.width * policy.predictedAuthentication.midX,
+                      y: size.height * policy.predictedAuthentication.midY)
+        }
+        .foregroundStyle(.white.opacity(0.92))
+        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+    }
+}
+
+/// Supported local account APIs only; no shell, network or desktop wallpaper lookup.
+@MainActor
+private struct LockScreenPreviewAccount {
+    let name: String
+    let image: NSImage?
+
+    static let current: Self = {
+        let fullName = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+        let loginName = NSUserName()
+        var image: NSImage?
+        if let node = try? ODNode(session: ODSession.default(), type: UInt32(kODNodeTypeLocalNodes)),
+           let record = try? node.record(withRecordType: kODRecordTypeUsers, name: loginName,
+                                        attributes: [kODAttributeTypeJPEGPhoto, kODAttributeTypePicture]) {
+            if let photos = try? record.values(forAttribute: kODAttributeTypeJPEGPhoto),
+               let data = photos.first as? Data {
+                image = NSImage(data: data)
+            }
+            if image == nil,
+               let pictures = try? record.values(forAttribute: kODAttributeTypePicture),
+               let path = pictures.first as? String, path.hasPrefix("/"), !path.hasPrefix("/Network/") {
+                image = NSImage(contentsOfFile: path)
+            }
+        }
+        return Self(name: fullName.isEmpty ? (loginName.isEmpty ? String(localized: "Local user") : loginName) : fullName,
+                    image: image)
+    }()
+}
+
 /// Self-contained template image, drawn once without assets, network or providers.
 @MainActor
 private enum LockScreenPreviewTemplate {
     static let image = NSImage(size: NSSize(width: 720, height: 450), flipped: false) { rect in
-        NSGradient(colors: [NSColor.systemIndigo, .systemTeal, .systemOrange])!.draw(in: rect, angle: -30)
-        NSColor.white.withAlphaComponent(0.2).setFill()
-        NSBezierPath(ovalIn: CGRect(x: 320, y: -130, width: 500, height: 450)).fill()
-        NSColor.black.withAlphaComponent(0.15).setFill()
-        NSBezierPath(ovalIn: CGRect(x: -180, y: -100, width: 650, height: 330)).fill()
+        let top = NSColor(srgbRed: 56 / 255, green: 63 / 255, blue: 75 / 255, alpha: 1)
+        let bottom = NSColor(srgbRed: 19 / 255, green: 20 / 255, blue: 29 / 255, alpha: 1)
+        NSGradient(starting: top, ending: bottom)?.draw(in: rect, angle: -90)
         return true
     }
 }

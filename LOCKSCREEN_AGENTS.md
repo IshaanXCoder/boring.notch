@@ -1,0 +1,72 @@
+# Lock-screen Settings context
+
+## Working scope
+- Shipped Settings-only polish: larger resizable window, prominent rounded arrangement preview, neutral gray gradient, decorative grid/centerlines, live clock/date and cached local account references; inset/exclusion outlines are hidden, not their validation.
+- Stop after this stage. Grid snapping, dynamic guides, haptics, hysteresis, desktop wallpaper integration, and user-supplied Liquid Glass remain deferred; preserve existing magnetic snapping.
+- Before delegating this work, require every subagent to read this file and `/Users/kunalkashyap/.pi/agent/skills/agents/SKILL.md` (lean agent-context skill).
+- Preserve unrelated dirty work; do not change secure rendering, shared placement rules, extension ABI, or storage formats for a Settings-only visual task.
+- This fork has origin `kunrex/boring.notch` and upstream `TheBoredTeam/boring.notch`; do not infer local branch policy from upstream CONTRIBUTING.
+
+## Read first / navigation
+- Resolve component paths below under `boringNotch/components/`; tests live under `boringNotchTests/LockScreenWidgets/`.
+- Read `docs/extensions.md` and `docs/extension-api.h` before changing extension contracts; read `docs/widget-settings-input-diagnostics.md` before changing native editor input.
+- `Settings/SettingsWindowController.swift` starts at 1120 × 820 content points, capped to the main screen's visible area, with a 760 × 520 minimum (also screen-capped); `Settings/SettingsView.swift` retains private sidebar routing without a fixed width.
+- `Settings/Views/LockScreenSettingsView.swift` owns canvas, gallery, appearance controls (after arrangement), selection, native drag sources, and drop delegates; its passive references approximate provisional regions, not measured OS placement or working authentication.
+- Keep decorative grid/reference/border layers non-hit-testing; the grid is visual only. The gradient is #383F4B → #13141D, not desktop wallpaper.
+- Cache account lookup outside timeline ticks: Foundation supplies the full name; local OpenDirectory supplies JPEG/photo paths with a generic avatar fallback. Do not use shell or network account lookups.
+- `Settings/LockScreenWidgetSnapping.swift` owns Settings-only alignment; preserve a common snapped-center path for hover and final drop, and bypass trash.
+- `LockScreenWidgets/LockScreenWidgetEditor.swift` owns validated transactions; configuration, geometry, display, presentation, registry, and native mount seams sit beside it.
+- `Settings/Views/ExtensionsSettingsView.swift` is a separate Store/Installed destination; Installed embeds enabled providers' native settings controllers.
+- Do not mistake gallery provider selection for a settings route: no lock-screen-to-extension-settings deep link exists.
+- `LiveActivities/Extensions/ExtensionPackage.swift`, `ExtensionRuntime.swift`, and `ExtensionManager.swift` own package validation, ABI bridging, and lifecycle/preferences respectively.
+- `boringNotch/boringNotchApp.swift` wires lock/unlock hosting; `LockScreenWidgets/LockScreenWidgetSecurePresentationController.swift` owns standalone secure panels.
+- Trust source over stale copy: Settings and extension docs say secure widgets are not presented, but app integration exists; external `lockScreenWidgetVersion` capability advertisement is still absent.
+
+## Host-owned arrangement format
+- Use `LockScreenWidgetConfiguration.swift`: version-1 JSON encoded as `Data` in Defaults `lockScreenWidgetConfiguration`, not a standalone file.
+- Root fields are `version`, `enabled`, `requestedAppearance:{material,tint:{red,green,blue,alpha}}`, and `placements`.
+- Each placement contains `providerID`, `widgetID`, `variantID`, and `center:{x,y}`; identity is `(providerID, widgetID)`, not variant ID.
+- **Centers are finite normalized 0...1 coordinates with bottom-left/Y-up origin; canvas coordinates are Y-down and displays can have negative global origins.**
+- Missing storage yields defaults; malformed, invalid, wrong-type, or future-version storage throws. **Never overwrite unreadable configuration or delete unavailable placements.**
+- Persist user intent only: do not store resolved geometry, catalogue availability, provider generation, effective appearance, or snap state.
+- Keep Defaults `showOnLockScreen` independent of widget enablement; arrangement saves must not change the notch preference.
+- `LockScreenWidgetAppearance.swift` owns materials `liquidGlass`, `frostedGlass`, `blur`, `solid`, `clear` and finite sRGB RGBA 0...1.
+- Preserve requested appearance through fallback; Solid derives 0.95 alpha, Clear omits the background, and macOS 26 glass availability does not prove physical secure rendering.
+
+## Extension formats and settings boundary
+- Package layout is `<id>.bnplugin/Contents/{Info.plist,MacOS/<executable>,Resources/manifest.json}`; see `ExtensionPackage.swift` for validation.
+- Manifest requires `id`, `name`, `version`, `apiVersion:1`; optional `activation` is `always` or `lockScreen`, and optional `capabilities` is a string array.
+- Manifest IDs use lowercase reverse-domain grammar and must match `CFBundleIdentifier`; do not apply that grammar to host/built-in provider IDs.
+- Widget publication requires capability `lockScreenWidgets` and both widget exports; shape is `{"lockScreenWidgets":[{"id":"clock","title":"Clock","variants":[{"id":"small","title":"Small","width":220,"height":100}]}]}`.
+- `LockScreenWidgetDescriptor.swift` validates snapshots: at most 65,536 UTF-8 bytes, 0–4 widgets, 1–4 variants each, unique widget IDs and per-widget variant IDs.
+- Local IDs use `[A-Za-z0-9][A-Za-z0-9._-]*` up to 100 UTF-8 bytes; titles are nonblank up to 64 bytes; fractional dimensions are allowed within width (0,480] and height (0,280].
+- Dimensions are the full native AppKit-point footprint; unknown descriptor fields are ignored. Empty publication withdraws offerings; invalid publication withdraws the catalogue, never saved placements.
+- Factory context requires `variantID`, `purpose` (`preview`/`lockScreen`), `displayID`, `contentSize:{width,height}`, and effective `appearance:{material,tint}`.
+- Encode an unassigned preview's `displayID` as explicit null; lock-screen contexts require UUID. Dimensions must match the variant; never send placement coordinates or preview scale.
+- Extension settings have no host-defined JSON schema: providers own their controls and persistence, independently of host arrangement/theme/variant settings.
+- Host extension preferences are `disabledExtensions` (sorted ID array), `extensionSneakPeeksInFullscreen.<id>` (Boolean), and `approvedExtensionPublishers` (ID-to-Team-ID dictionary).
+- **All ABI calls/callbacks run on the main thread; settings controllers are borrowed, widget factories return fresh +1-retained controllers per request.**
+- **Detach native content before provider destruction; never `dlclose` Swift plugin code.** Check `ExtensionRuntime.swift`, registry lifetime handling, and the API header before ownership changes.
+
+## Editor invariants
+- Preserve off-center grabs when moving; gallery additions center on the pointer. Do not let preview scaling leak into native dimensions or persisted positions.
+- Keep native previews passive/clipped; the outer Settings editor owns input. Retain `mouseDownCanMoveWindow == false` on transparent drag targets.
+- Keep pending asynchronous drops alive through native session-end; stale completions must not cancel a newer drag.
+- Settings Trash is an icon-only, padded bottom-trailing 44-point target: tilt only for an authorized selected moving source, shake only after token-matched completion removes that placement without error; retain feedback briefly after selection clears, reset on exit/end/new drag, and respect Reduce Motion.
+- Reauthorize live provider generation and variant at drop/mount time; previews and cached snapshots are not authority.
+- Keep existing placement validation authoritative after snapping; reject invalid positions rather than silently clamping, resizing, displacing, or substituting variants.
+- Removing visual inset guides must not remove shared geometry exclusions; conflicting valid widget pairs suppress all participants rather than choosing a saved-order winner.
+- Preserve native identity for title-only updates; provider generation, variant dimensions, or factory context changes require remounting.
+- Existing snapping captures within six canvas points, targets centers/matching edges, and falls back through valid single-axis candidates to the raw position; grid snapping is future work.
+- Keep secure hosts separate from Settings and desktop notch windows; lock/awake/active-session gates and cleanup/restoration ordering are not UI-polish concerns.
+
+## Verification
+- Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter LockScreenWidget` (verified: 69 tests pass); default Command Line Tools can lack the SwiftUI macro plugin.
+- Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project boringNotch.xcodeproj -scheme boringNotch -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build` for Settings compilation (verified during snapping implementation).
+- `Package.swift` includes the Settings snapping seam but excludes Settings views and ExtensionManager; package tests alone do not prove app compilation or native input behavior.
+- App-target hosted input tests check hit-testing/clicks, not actual native dragging; manually check grab offset, gallery adds, Escape, outside release, and hover/drop agreement.
+- Polish verification: 69 widget package tests and the Debug app build pass; manually inspect window resizing on smaller screens, preview prominence, clock locale/date rollover, local avatar/fallback, decorative-layer input pass-through, and Trash hover/exit/Escape, successful-delete shake, failed drops, rapid replacement drags, and Reduce Motion. No screenshot comparison or interactive visual check is automated.
+- Enable `BORING_NOTCH_WIDGET_INPUT_DEBUG=1` only for bounded Settings input diagnostics; fake-host tests do not verify physical SkyLight or material rendering.
+- Update this file in the same change whenever Settings behavior, extension routing/contracts, formats, invariants, verification commands, or roadmap status changes; require delegated agents to report the corresponding context updates.
+- If a change affects guidance in the lean agent-context skill, update `/Users/kunalkashyap/.pi/agent/skills/agents/SKILL.md` too; keep project-specific facts here, not in the reusable skill.
+- If this file disagrees with source, trust source and update this file; keep detailed extension contracts in the existing docs rather than duplicating them here.

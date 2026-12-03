@@ -6,6 +6,7 @@ import AppKit
 import XCTest
 #if canImport(Defaults)
 import Defaults
+import SwiftUI
 #endif
 @testable import boringNotch
 
@@ -13,11 +14,13 @@ import Defaults
 private final class EditorStorage {
     var data: Data?
     var writes = 0
+    var failSave = false
     init(_ value: LockScreenWidgetConfiguration = .init(enabled: true)) throws {
         data = try value.encodedForStorage()
     }
     func load() throws -> LockScreenWidgetConfiguration { try .decodeStored(data) }
     func save(_ value: LockScreenWidgetConfiguration) throws {
+        if failSave { throw LockScreenWidgetValidationError.invalidValue }
         data = try value.encodedForStorage()
         writes += 1
     }
@@ -302,6 +305,47 @@ final class LockScreenWidgetEditorTests: XCTestCase {
         }
     }
 
+    func testAsyncTrashOnlyRemovesPlacementOnSuccessfulSelectedDrop() async throws {
+        try await MainActor.run {
+            // Settings derives its success feedback from this synchronous before/after
+            // transition, never from accepting a drop or merely ending a native session.
+            for outcome in ["success", "payloadFailure", "unselected", "saveFailure", "cancelled", "superseded", "externalRemoval"] {
+                let storage = try EditorStorage()
+                let (editor, _, _) = fixture(storage: storage)
+                try add(editor)
+                let before = try XCTUnwrap(editor.configuration?.placements.first)
+                let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+                XCTAssertTrue(editor.beginDrop(token: token))
+                editor.dragSessionEnded(token: token)
+                XCTAssertEqual(editor.activeToken, token)
+                var newer: UUID?
+                switch outcome {
+                case "unselected": editor.selection = nil
+                case "saveFailure": storage.failSave = true
+                case "cancelled": editor.dismiss()
+                case "superseded":
+                    newer = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+                case "externalRemoval":
+                    var external = try storage.load()
+                    external.placements = []
+                    storage.data = try external.encodedForStorage()
+                default: break
+                }
+                editor.completeDrop(token: token,
+                    data: outcome == "payloadFailure" ? nil : try JSONEncoder().encode(LockScreenWidgetDragPayload(token: token)),
+                    error: nil, center: center, trash: true)
+                let after = try XCTUnwrap(editor.configuration)
+                let removed = !after.placements.contains { $0.identity == before.identity }
+                // Concurrent reload can remove the placement, but reports an error:
+                // it must not be mistaken for a successful trash transaction.
+                XCTAssertEqual(removed && editor.error == nil, outcome == "success", outcome)
+                XCTAssertEqual(storage.writes, outcome == "success" ? 2 : 1, outcome)
+                XCTAssertEqual(editor.activeToken, newer, outcome)
+                if outcome == "success" { XCTAssertNil(editor.selection) }
+            }
+        }
+    }
+
     func testDisappearanceDuringDragRejectsDropWithoutDeleting() async throws {
         try await MainActor.run {
             let storage = try EditorStorage()
@@ -479,6 +523,70 @@ final class LockScreenWidgetEditorTests: XCTestCase {
             XCTAssertEqual(try storage.load(), saved)
         }
     }
+
+    #if canImport(Defaults)
+    // The dependency-free package omits Settings; exercise its native source in
+    // the app test target, where the actual representable is available.
+    func testHostedNativeDragSourceReceivesShelfAndCanvasClicks() async throws {
+        try await MainActor.run {
+            _ = NSApplication.shared
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            for moving in [false, true] {
+                var selections = 0
+                let source = WidgetDragSource(editor: editor, identity: identity,
+                    variantID: "small", moving: moving, select: { selections += 1 })
+                let card = Color.gray.allowsHitTesting(false)
+                    .frame(width: 140, height: 100)
+                    .contentShape(Rectangle()).overlay { source }
+                let host = NSHostingView(rootView: Form {
+                    Section {
+                        if moving {
+                            ZStack { Color.black; card }
+                                .frame(height: 160)
+                        } else {
+                            ScrollView(.horizontal) {
+                                LazyHStack { card }
+                            }.frame(height: 125)
+                        }
+                    }
+                }.formStyle(.grouped))
+                let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 400),
+                    styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.isMovableByWindowBackground = true
+                window.contentView = host
+                defer { window.close() }
+                host.layoutSubtreeIfNeeded()
+
+                func sources(in view: NSView) -> [WidgetDragSource.SourceView] {
+                    (view as? WidgetDragSource.SourceView).map { [$0] }
+                        ?? view.subviews.flatMap { sources(in: $0) }
+                }
+                let view = try XCTUnwrap(sources(in: host).first)
+                XCTAssertEqual(view.bounds.size, CGSize(width: 140, height: 100))
+                XCTAssertFalse(view.isOpaque)
+                XCTAssertFalse(view.mouseDownCanMoveWindow)
+                let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+                let hit = host.hitTest(view.convert(center, to: host.superview))
+                XCTAssertTrue(hit === view, "The entire SwiftUI hosting boundary must route to the source")
+                let location = view.convert(center, to: nil)
+                func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                    try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
+                        modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                }
+                // Dispatch to the resolved receiver, not directly to a manually sized source.
+                hit?.mouseDown(with: try event(.leftMouseDown))
+                hit?.mouseDragged(with: try event(.leftMouseDragged)) // Below threshold; no native session.
+                XCTAssertNil(editor.activeToken)
+                hit?.mouseUp(with: try event(.leftMouseUp))
+                XCTAssertEqual(selections, 1)
+                XCTAssertEqual(storage.writes, 0)
+            }
+        }
+    }
+    #endif
 
     func testContinuousAppearanceChangesDebouncePreviewOnly() async throws {
         let (editor, storage) = try await MainActor.run {
