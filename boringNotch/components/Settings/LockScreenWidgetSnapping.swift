@@ -4,57 +4,67 @@
 
 import Foundation
 
-/// Settings interaction only. Candidates remain subject to the editor's normal validation.
+/// Settings-only geometry shared by the dot background and widget-center quantization.
+struct LockScreenWidgetGrid {
+    // At an ~800pt preview of a 1440pt display, dots are ~27pt apart.
+    static let spacing: Double = 48
+    let transform: LockScreenWidgetCanvasTransform
+
+    func snap(_ raw: LockScreenWidgetCenter) -> LockScreenWidgetCenter {
+        let frame = transform.displayFrame
+        return .init(x: 0.5 + ((raw.x - 0.5) * frame.width / Self.spacing).rounded() * Self.spacing / frame.width,
+                     y: 0.5 + ((raw.y - 0.5) * frame.height / Self.spacing).rounded() * Self.spacing / frame.height)
+    }
+
+    func canvasPoints() -> [CGPoint] {
+        let frame = transform.displayFrame
+        let columns = Int(floor(frame.width / 2 / Self.spacing))
+        let rows = Int(floor(frame.height / 2 / Self.spacing))
+        return (-columns...columns).flatMap { x in
+            (-rows...rows).map { y in
+                transform.canvasPoint(fromGlobal: CGPoint(
+                    x: frame.midX + Double(x) * Self.spacing,
+                    y: frame.midY + Double(y) * Self.spacing))
+            }
+        }
+    }
+}
+
+/// Settings interaction only. Never clamp or substitute invalid grid candidates.
 enum LockScreenWidgetSnapping {
     @MainActor
     static func center(editor: LockScreenWidgetEditor, token: UUID, canvasPointer: CGPoint,
                        transform: LockScreenWidgetCanvasTransform, trash: Bool) -> LockScreenWidgetCenter? {
         guard let raw = editor.center(token: token, canvasPointer: canvasPointer, transform: transform) else { return nil }
-        guard !trash, let display = editor.selectedDisplay, display.isValid,
-              display.frame == transform.displayFrame,
-              let result = editor.evaluate(token: token, center: raw),
-              let presentation = result.presentation else { return raw }
-        let others = editor.snapshot().eligible.filter { $0.identity != result.placement.identity }.map(\.globalFrame)
-        return snap(raw: raw, frame: presentation.globalFrame, transform: transform,
-                    permittedFrame: editor.policy.allowedFrame(on: display), otherFrames: others) {
-            editor.evaluate(token: token, center: $0)?.eligible != nil
-        }
+        guard !trash else { return raw }
+        guard let display = editor.selectedDisplay, display.isValid,
+              display.frame == transform.displayFrame else { return nil }
+        return LockScreenWidgetGrid(transform: transform).snap(raw)
     }
+}
 
-    /// The six-point capture radius is visual canvas distance, independent of display size/scale.
-    /// Matching edges mean min-to-min and max-to-max (not adjacency, which requires spacing).
-    static func snap(raw: LockScreenWidgetCenter, frame: CGRect,
-                     transform: LockScreenWidgetCanvasTransform, permittedFrame: CGRect,
-                     otherFrames: [CGRect], isValid: (LockScreenWidgetCenter) -> Bool) -> LockScreenWidgetCenter {
-        let display = transform.displayFrame
-        let threshold = 6 / transform.scale
-        var xs = [display.midX, permittedFrame.minX + frame.width / 2, permittedFrame.maxX - frame.width / 2]
-        var ys = [display.midY, permittedFrame.minY + frame.height / 2, permittedFrame.maxY - frame.height / 2]
-        for other in otherFrames {
-            xs += [other.minX + frame.width / 2, other.midX, other.maxX - frame.width / 2]
-            ys += [other.minY + frame.height / 2, other.midY, other.maxY - frame.height / 2]
+/// Value state owned by the Settings view, not the ephemeral drop delegate.
+/// Nil input resets the baseline (exit, invalid, trash, cancellation or drop).
+struct LockScreenWidgetGridFeedback {
+    private var token: UUID?
+    private var center: LockScreenWidgetCenter?
+    private var lastFeedback: TimeInterval?
+
+    mutating func update(token: UUID?, center: LockScreenWidgetCenter?, time: TimeInterval) -> Bool {
+        guard let token, let center else {
+            self = Self()
+            return false
         }
-        func nearest(_ targets: [CGFloat], to value: CGFloat) -> CGFloat {
-            // Coordinate tie-break makes the result independent of placement enumeration order.
-            targets.filter { $0.isFinite && abs($0 - value) <= threshold }.min {
-                let a = abs($0 - value), b = abs($1 - value)
-                return a == b ? $0 < $1 : a < b
-            } ?? value
+        guard self.token == token else {
+            self.token = token
+            self.center = center
+            lastFeedback = nil
+            return false
         }
-        let x = nearest(xs, to: frame.midX)
-        let y = nearest(ys, to: frame.midY)
-        let snapped = LockScreenWidgetCenter(x: raw.x + (x - frame.midX) / display.width,
-                                            y: raw.y + (y - frame.midY) / display.height)
-        guard snapped != raw else { return raw }
-        if isValid(snapped) { return snapped }
-        // A combined snap may cross an exclusion or another widget. Try each changed axis,
-        // nearest correction first (X wins ties), then leave the raw candidate untouched.
-        let xOnly = LockScreenWidgetCenter(x: snapped.x, y: raw.y)
-        let yOnly = LockScreenWidgetCenter(x: raw.x, y: snapped.y)
-        let alternatives = abs(x - frame.midX) <= abs(y - frame.midY) ? [xOnly, yOnly] : [yOnly, xOnly]
-        for candidate in alternatives where candidate != raw && candidate != snapped {
-            if isValid(candidate) { return candidate }
-        }
-        return raw
+        guard self.center != center else { return false }
+        self.center = center
+        guard lastFeedback.map({ time - $0 >= 0.08 }) ?? true else { return false }
+        lastFeedback = time
+        return true
     }
 }

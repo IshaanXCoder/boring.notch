@@ -10479,7 +10479,7 @@
     "Drag the selected placed widget here to delete it" : {
 
     },
-    "Drag to position. Select a widget, then drag it to Trash to remove it. Escape or an empty canvas click dismisses selection. The grid is visual only." : {
+    "Drag to position. Select a widget, then drag it to Trash to remove it. Escape or an empty canvas click dismisses selection. Widget centers snap to the dots; red positions cannot be placed." : {
 
     },
     "Drop a ZIP or .bnplugin bundle here, or choose a file." : {

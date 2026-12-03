@@ -8,68 +8,52 @@ import XCTest
 
 final class LockScreenWidgetSnappingTests: XCTestCase {
     private let display = CGRect(x: -1000, y: 200, width: 1000, height: 1000)
-    private let permitted = CGRect(x: -965, y: 310, width: 930, height: 750)
 
-    private func snap(_ point: CGPoint, scale: Double = 1, others: [CGRect] = [],
-                      valid: (LockScreenWidgetCenter) -> Bool = { _ in true }) throws -> LockScreenWidgetCenter {
-        let transform = try XCTUnwrap(LockScreenWidgetCanvasTransform(
-            displayFrame: display, canvasOrigin: CGPoint(x: 17, y: 29), scale: scale))
-        let raw = LockScreenWidgetCenter(x: (point.x - display.minX) / display.width,
-                                         y: (point.y - display.minY) / display.height)
-        return LockScreenWidgetSnapping.snap(raw: raw,
-            frame: CGRect(x: point.x - 50, y: point.y - 40, width: 100, height: 80),
-            transform: transform, permittedFrame: permitted, otherFrames: others, isValid: valid)
-    }
-
-    func testScreenCenterlinesAndCanvasThresholdAtDifferentScales() throws {
-        for scale in [0.25, 0.5, 1.5] {
-            let inside = try snap(CGPoint(x: -500 + 5.9 / scale, y: 700 - 5.9 / scale), scale: scale)
-            XCTAssertEqual(inside.x, 0.5, accuracy: 1e-12)
-            XCTAssertEqual(inside.y, 0.5, accuracy: 1e-12)
-            let outside = try snap(CGPoint(x: -500 + 6.1 / scale, y: 700 - 6.1 / scale), scale: scale)
-            XCTAssertEqual(outside.x, 0.5 + 6.1 / scale / 1000, accuracy: 1e-12)
-            XCTAssertEqual(outside.y, 0.5 - 6.1 / scale / 1000, accuracy: 1e-12)
-        }
-        XCTAssertEqual(try snap(CGPoint(x: -494, y: 694)), .init(x: 0.5, y: 0.5))
-    }
-
-    func testAllPermittedFrameEdges() throws {
-        let bottomLeft = try snap(CGPoint(x: -912, y: 353))
-        XCTAssertEqual(bottomLeft.x, 0.085, accuracy: 1e-12)
-        XCTAssertEqual(bottomLeft.y, 0.15, accuracy: 1e-12)
-        let topRight = try snap(CGPoint(x: -88, y: 1017))
-        XCTAssertEqual(topRight.x, 0.915, accuracy: 1e-12)
-        XCTAssertEqual(topRight.y, 0.82, accuracy: 1e-12)
-    }
-
-    func testOtherWidgetMatchingEdgesAndCenters() throws {
-        let other = CGRect(x: -800, y: 800, width: 200, height: 160)
-        for target in [CGPoint(x: -750, y: 840), CGPoint(x: -700, y: 880), CGPoint(x: -650, y: 920)] {
-            let result = try snap(CGPoint(x: target.x + 3, y: target.y - 4), others: [other])
-            XCTAssertEqual(result.x, (target.x + 1000) / 1000, accuracy: 1e-12)
-            XCTAssertEqual(result.y, (target.y - 200) / 1000, accuracy: 1e-12)
+    func testQuantizationIsCenteredScaleIndependentAndMatchesBackground() throws {
+        for frame in [display, CGRect(x: 210, y: -1200, width: 1440, height: 900)] {
+            for scale in [0.25, 0.5, 1.5] {
+                let transform = try XCTUnwrap(LockScreenWidgetCanvasTransform(
+                    displayFrame: frame, canvasOrigin: CGPoint(x: 17, y: 29), scale: scale))
+                let grid = LockScreenWidgetGrid(transform: transform)
+                XCTAssertEqual(grid.snap(.init(x: 0.5, y: 0.5)), .init(x: 0.5, y: 0.5))
+                let snapped = grid.snap(.init(x: 0.5 + 73 / frame.width, y: 0.5 - 70 / frame.height))
+                XCTAssertEqual(snapped.x, 0.5 + 96 / frame.width, accuracy: 1e-12)
+                XCTAssertEqual(snapped.y, 0.5 - 48 / frame.height, accuracy: 1e-12)
+                let canvas = transform.canvasPoint(fromGlobal: CGPoint(
+                    x: frame.minX + snapped.x * frame.width, y: frame.minY + snapped.y * frame.height))
+                XCTAssertTrue(grid.canvasPoints().contains { hypot($0.x - canvas.x, $0.y - canvas.y) < 1e-9 })
+                // Every dot represents a fixed point of quantization, including the Y flip.
+                for dot in grid.canvasPoints() {
+                    let global = transform.globalPoint(fromCanvas: dot)
+                    let raw = LockScreenWidgetCenter(x: (global.x - frame.minX) / frame.width,
+                                                     y: (global.y - frame.minY) / frame.height)
+                    XCTAssertEqual(grid.snap(raw).x, raw.x, accuracy: 1e-12)
+                    XCTAssertEqual(grid.snap(raw).y, raw.y, accuracy: 1e-12)
+                }
+                // Crossing half a cell rounds outward, independent of global origin.
+                XCTAssertEqual(grid.snap(.init(x: 0.5 - 24.01 / frame.width, y: 0.5)).x,
+                               0.5 - 48 / frame.width, accuracy: 1e-12)
+                XCTAssertLessThan(grid.snap(.init(x: -0.1, y: 0.5)).x, 0) // no clamping
+            }
         }
     }
 
-    func testTiesDoNotDependOnOtherWidgetOrder() throws {
-        let a = CGRect(x: -754, y: 800, width: 100, height: 80)
-        let b = CGRect(x: -746, y: 800, width: 100, height: 80)
-        let point = CGPoint(x: -700, y: 600)
-        XCTAssertEqual(try snap(point, others: [a, b]), try snap(point, others: [b, a]))
-        XCTAssertEqual(try snap(point, others: [a, b]).x, 0.296, accuracy: 1e-12)
-    }
-
-    func testInvalidCombinedSnapTriesIndividualAxesThenRaw() throws {
-        let point = CGPoint(x: -496, y: 697)
-        let yOnly = try snap(point) { $0.x != 0.5 }
-        XCTAssertEqual(yOnly.x, 0.504, accuracy: 1e-12)
-        XCTAssertEqual(yOnly.y, 0.5, accuracy: 1e-12)
-        let xOnly = try snap(point) { $0.y != 0.5 }
-        XCTAssertEqual(xOnly.x, 0.5, accuracy: 1e-12)
-        XCTAssertEqual(xOnly.y, 0.497, accuracy: 1e-12)
-        let raw = try snap(point) { _ in false }
-        XCTAssertEqual(raw.x, 0.504, accuracy: 1e-12)
-        XCTAssertEqual(raw.y, 0.497, accuracy: 1e-12)
+    func testFeedbackTransitionsWithoutPhysicalSideEffects() {
+        var feedback = LockScreenWidgetGridFeedback()
+        let a = UUID(), b = UUID()
+        let first = LockScreenWidgetCenter(x: 0.5, y: 0.5)
+        let next = LockScreenWidgetCenter(x: 0.548, y: 0.5)
+        XCTAssertFalse(feedback.update(token: a, center: first, time: 0)) // entry
+        XCTAssertFalse(feedback.update(token: a, center: first, time: 1)) // same cell
+        XCTAssertTrue(feedback.update(token: a, center: next, time: 2))
+        XCTAssertFalse(feedback.update(token: a, center: first, time: 2.01)) // throttle
+        XCTAssertFalse(feedback.update(token: a, center: first, time: 3)) // no delayed chatter
+        XCTAssertTrue(feedback.update(token: a, center: next, time: 4))
+        XCTAssertFalse(feedback.update(token: b, center: first, time: 5)) // new token
+        XCTAssertFalse(feedback.update(token: b, center: nil, time: 6)) // invalid/trash/exit/drop
+        XCTAssertFalse(feedback.update(token: b, center: next, time: 7)) // reentry baseline
+        XCTAssertFalse(feedback.update(token: nil, center: nil, time: 8)) // cancel
+        XCTAssertFalse(feedback.update(token: a, center: first, time: 9))
     }
 
     @MainActor
@@ -78,7 +62,7 @@ final class LockScreenWidgetSnappingTests: XCTestCase {
                                         expected: LockScreenWidgetDescriptor) -> NSViewController? { nil }
     }
 
-    func testSettingsPathPreservesGrabAndMatchesHoverAndDropWhileTrashBypasses() async throws {
+    func testSettingsPathPreservesGrabHoverDropParityAndRejectsInvalidGridPoints() async throws {
         try await MainActor.run {
             let identity = LockScreenWidgetIdentity(providerID: "provider", widgetID: "widget")
             let registry = LockScreenWidgetRegistry()
@@ -101,36 +85,47 @@ final class LockScreenWidgetSnappingTests: XCTestCase {
                 let transform = try XCTUnwrap(LockScreenWidgetCanvasTransform(
                     displayFrame: display, canvasOrigin: CGPoint(x: 17, y: 29), scale: scale))
                 let offset = CGSize(width: 30, height: -20)
-                let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small",
-                                                          moving: true, pointerOffset: offset))
-                // A centerline snap inside the predicted clock must not override validation.
-                let blockedPointer = transform.canvasPoint(fromGlobal: CGPoint(
-                    x: -500 + 3 / scale + offset.width, y: 850 + offset.height))
-                let blockedRaw = try XCTUnwrap(editor.center(token: token, canvasPointer: blockedPointer, transform: transform))
-                XCTAssertEqual(LockScreenWidgetSnapping.center(editor: editor, token: token,
-                    canvasPointer: blockedPointer, transform: transform, trash: false), blockedRaw)
-                XCTAssertTrue(editor.evaluate(token: token, center: blockedRaw)?.reasons.contains(.predictedClock) == true)
-                // Near the permitted left edge, well away from predicted exclusions.
-                let pointer = transform.canvasPoint(fromGlobal: CGPoint(
-                    x: -915 + 3 / scale + offset.width, y: 700 + offset.height))
-                let raw = try XCTUnwrap(editor.center(token: token, canvasPointer: pointer, transform: transform))
-                let hover = try XCTUnwrap(LockScreenWidgetSnapping.center(editor: editor, token: token,
-                    canvasPointer: pointer, transform: transform, trash: false))
-                XCTAssertEqual(hover.x, 0.085, accuracy: 1e-12)
-                XCTAssertEqual(hover.y, 0.5, accuracy: 1e-12)
-                editor.updateHover(center: hover)
-                XCTAssertNotNil(editor.hover?.eligible)
-                XCTAssertEqual(writes, 0)
-                XCTAssertEqual(LockScreenWidgetSnapping.center(editor: editor, token: token,
-                    canvasPointer: pointer, transform: transform, trash: true), raw)
-                let drop = try XCTUnwrap(LockScreenWidgetSnapping.center(editor: editor, token: token,
-                    canvasPointer: pointer, transform: transform, trash: false))
-                XCTAssertEqual(hover, drop)
-                XCTAssertTrue(editor.beginDrop(token: token))
-                editor.completeDrop(token: token, data: try JSONEncoder().encode(LockScreenWidgetDragPayload(token: token)),
-                                    error: nil, center: drop, trash: false)
-                XCTAssertEqual(stored.placements.first?.center, hover)
-                XCTAssertEqual(writes, 1)
+                for invalid in [false, true] {
+                    let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small",
+                                                              moving: true, pointerOffset: offset))
+                    let staleTransform = try XCTUnwrap(LockScreenWidgetCanvasTransform(
+                        displayFrame: display.offsetBy(dx: 1, dy: 0), canvasOrigin: .zero, scale: scale))
+                    XCTAssertNil(LockScreenWidgetSnapping.center(editor: editor, token: token,
+                        canvasPointer: .zero, transform: staleTransform, trash: false))
+                    // The second position snaps into the clock exclusion; never fall back to raw.
+                    let point = invalid ? CGPoint(x: -497, y: 850) : CGPoint(x: -880, y: 703)
+                    let pointer = transform.canvasPoint(fromGlobal: CGPoint(
+                        x: point.x + offset.width, y: point.y + offset.height))
+                    let raw = try XCTUnwrap(editor.center(token: token, canvasPointer: pointer, transform: transform))
+                    let hover = try XCTUnwrap(LockScreenWidgetSnapping.center(editor: editor, token: token,
+                        canvasPointer: pointer, transform: transform, trash: false))
+                    XCTAssertEqual(hover, LockScreenWidgetGrid(transform: transform).snap(raw))
+                    if !invalid {
+                        XCTAssertEqual(hover.x, 0.116, accuracy: 1e-12)
+                        XCTAssertEqual(hover.y, 0.5, accuracy: 1e-12)
+                    }
+                    editor.updateHover(center: hover)
+                    XCTAssertEqual(editor.hover?.eligible == nil, invalid)
+                    if invalid { XCTAssertTrue(editor.hover?.reasons.contains(.predictedClock) == true) }
+                    XCTAssertEqual(LockScreenWidgetSnapping.center(editor: editor, token: token,
+                        canvasPointer: pointer, transform: transform, trash: true), raw)
+                    let drop = try XCTUnwrap(LockScreenWidgetSnapping.center(editor: editor, token: token,
+                        canvasPointer: pointer, transform: transform, trash: false))
+                    XCTAssertEqual(hover, drop)
+                    let before = stored
+                    XCTAssertTrue(editor.beginDrop(token: token))
+                    editor.completeDrop(token: token, data: try JSONEncoder().encode(LockScreenWidgetDragPayload(token: token)),
+                                        error: nil, center: drop, trash: false)
+                    if invalid {
+                        XCTAssertEqual(stored, before)
+                        XCTAssertNotNil(editor.error)
+                    } else {
+                        XCTAssertEqual(stored.placements.first?.center, hover)
+                    }
+                    XCTAssertEqual(writes, 1)
+                    XCTAssertNil(LockScreenWidgetSnapping.center(editor: editor, token: token,
+                        canvasPointer: pointer, transform: transform, trash: false)) // retired token
+                }
             }
             withExtendedLifetime(provider) {}
         }

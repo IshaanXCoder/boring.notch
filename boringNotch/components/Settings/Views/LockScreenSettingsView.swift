@@ -27,6 +27,7 @@ struct LockScreenSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var trashHoverToken: UUID?
     @State private var trashFeedbackToken: UUID?
+    @State private var gridFeedback = LockScreenWidgetGridFeedback()
 
     var body: some View {
         Form {
@@ -51,7 +52,7 @@ struct LockScreenSettingsView: View {
                     canvas
                     Text("Live clock and local account are passive visual references, not authentication controls or exact system positions. Reserved areas and inset limits still apply, even though their outlines are hidden.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text("Drag to position. Select a widget, then drag it to Trash to remove it. Escape or an empty canvas click dismisses selection. The grid is visual only.")
+                    Text("Drag to position. Select a widget, then drag it to Trash to remove it. Escape or an empty canvas click dismisses selection. Widget centers snap to the dots; red positions cannot be placed.")
                         .font(.caption).foregroundStyle(.secondary)
                     selectionControls
                 } header: { Text("Arrangement") }
@@ -67,6 +68,7 @@ struct LockScreenSettingsView: View {
         }
         .onChange(of: editor.activeToken) { _, token in
             trashHoverToken = nil
+            gridFeedback = .init()
             if token != nil { trashFeedbackToken = nil }
         }
         .task(id: trashFeedbackToken) {
@@ -77,8 +79,17 @@ struct LockScreenSettingsView: View {
         .onExitCommand { editor.dismiss() }
         .onDisappear {
             editor.dismiss()
+            gridFeedback = .init()
             trashHoverToken = nil
             trashFeedbackToken = nil
+        }
+    }
+
+    private func updateGridFeedback(token: UUID?, center: LockScreenWidgetCenter?) {
+        // A stale callback must neither emit feedback nor clear a newer session's baseline.
+        guard token == nil || token == editor.activeToken else { return }
+        if gridFeedback.update(token: token, center: center, time: ProcessInfo.processInfo.systemUptime) {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
     }
 
@@ -157,7 +168,7 @@ struct LockScreenSettingsView: View {
                     Image(nsImage: LockScreenPreviewTemplate.image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                         .contentShape(Rectangle()).onTapGesture { editor.dismiss() }
-                    LockScreenPreviewGrid()
+                    LockScreenPreviewGrid(transform: transform)
                         .allowsHitTesting(false).accessibilityHidden(true)
                     LockScreenPreviewReferences(policy: editor.policy)
                         .allowsHitTesting(false).accessibilityHidden(true)
@@ -178,7 +189,8 @@ struct LockScreenSettingsView: View {
                         .strokeBorder(.white.opacity(0.12), lineWidth: 1)
                         .allowsHitTesting(false)
                 }
-                .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(editor: editor, transform: transform, trash: false))
+                .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(
+                    editor: editor, transform: transform, trash: false, gridFeedbackChanged: updateGridFeedback))
                 .overlay(alignment: .bottomLeading) {
                     Button {
                         editor.cancelDrag()
@@ -238,6 +250,7 @@ struct LockScreenSettingsView: View {
                         .help("Drag the selected placed widget here to delete it")
                         .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(
                             editor: editor, transform: transform, trash: true,
+                            gridFeedbackChanged: updateGridFeedback,
                             trashHoverChanged: { token, hovering in
                                 if hovering, editor.activeToken == token { trashHoverToken = token }
                                 else if trashHoverToken == token { trashHoverToken = nil }
@@ -584,6 +597,7 @@ private struct WidgetEditorDrop: DropDelegate {
     let editor: LockScreenWidgetEditor
     let transform: LockScreenWidgetCanvasTransform
     let trash: Bool
+    var gridFeedbackChanged: ((UUID?, LockScreenWidgetCenter?) -> Void)?
     var trashHoverChanged: ((UUID, Bool) -> Void)?
     var trashDeleted: ((UUID) -> Void)?
 
@@ -596,7 +610,10 @@ private struct WidgetEditorDrop: DropDelegate {
     }
 
     func validateDrop(info: DropInfo) -> Bool { editor.activeToken != nil && info.hasItemsConforming(to: [widgetDragType]) }
-    func dropEntered(info: DropInfo) { updateTrashHover() }
+    func dropEntered(info: DropInfo) {
+        gridFeedbackChanged?(editor.activeToken, nil)
+        updateTrashHover()
+    }
     private func updateTrashHover() {
         guard trash, let token = editor.activeToken else { return }
         editor.clearHover()
@@ -608,14 +625,19 @@ private struct WidgetEditorDrop: DropDelegate {
            let center = LockScreenWidgetSnapping.center(editor: editor, token: token, canvasPointer: info.location,
                                                        transform: transform, trash: trash) {
             editor.updateHover(center: center)
+            gridFeedbackChanged?(token, editor.hover?.eligible != nil ? center : nil)
+        } else {
+            gridFeedbackChanged?(editor.activeToken, nil)
         }
         return DropProposal(operation: .move)
     }
     func dropExited(info: DropInfo) {
+        gridFeedbackChanged?(editor.activeToken, nil)
         editor.clearHover()
         if trash, let token = editor.activeToken { trashHoverChanged?(token, false) }
     }
     func performDrop(info: DropInfo) -> Bool {
+        gridFeedbackChanged?(editor.activeToken, nil)
         if trash, let token = editor.activeToken { trashHoverChanged?(token, false) }
         guard let provider = info.itemProviders(for: [widgetDragType]).first,
               let expected = editor.activeToken,
@@ -650,24 +672,17 @@ private extension LockScreenWidgetMaterial {
     }
 }
 
-/// Decorative only: spacing is in canvas points and does not participate in snapping.
+/// Passive dots use exactly the same display-point grid as drag quantization.
 private struct LockScreenPreviewGrid: View {
+    let transform: LockScreenWidgetCanvasTransform
+
     var body: some View {
         Canvas { context, size in
-            var grid = Path()
-            for x in stride(from: size.width / 2, through: size.width, by: 32) {
-                for column in [x, size.width - x] where abs(column - size.width / 2) > 1 {
-                    grid.move(to: CGPoint(x: column, y: 0))
-                    grid.addLine(to: CGPoint(x: column, y: size.height))
-                }
+            var dots = Path()
+            for point in LockScreenWidgetGrid(transform: transform).canvasPoints() {
+                dots.addEllipse(in: CGRect(x: point.x - 0.8, y: point.y - 0.8, width: 1.6, height: 1.6))
             }
-            for y in stride(from: size.height / 2, through: size.height, by: 32) {
-                for row in [y, size.height - y] where abs(row - size.height / 2) > 1 {
-                    grid.move(to: CGPoint(x: 0, y: row))
-                    grid.addLine(to: CGPoint(x: size.width, y: row))
-                }
-            }
-            context.stroke(grid, with: .color(.white.opacity(0.065)), lineWidth: 0.5)
+            context.fill(dots, with: .color(.white.opacity(0.18)))
             var axes = Path()
             axes.move(to: CGPoint(x: size.width / 2, y: 0))
             axes.addLine(to: CGPoint(x: size.width / 2, y: size.height))
