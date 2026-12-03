@@ -32,6 +32,20 @@ struct LockScreenWidgetAppearance: Codable, Hashable, Sendable {
 
     var isValid: Bool { tint.isValid }
 
+    /// Source-SDK adapter; does not alter persisted or factory-context values.
+    func swiftUIAppearance() throws -> WidgetAppearance {
+        let sdkMaterial: WidgetAppearance.Material
+        switch material {
+        case .liquidGlass: sdkMaterial = .liquidGlass
+        case .frostedGlass: sdkMaterial = .frostedGlass
+        case .blur: sdkMaterial = .blur
+        case .solid: sdkMaterial = .solid
+        case .clear: sdkMaterial = .clear
+        }
+        return try WidgetAppearance(material: sdkMaterial,
+                                    tint: .init(red: tint.red, green: tint.green, blue: tint.blue, alpha: tint.alpha))
+    }
+
     /// Clear has no background at all, rather than a transparent material.
     var hasBackground: Bool { material != .clear }
 

@@ -51,7 +51,7 @@ com.example.focus.bnplugin/
 
 ## Standalone lock-screen widgets (publication and native host infrastructure)
 
-**Secure presentation is not yet implemented.** The host loads these exports, validates and reconciles a shared observable offering catalogue, and provides reusable native mount/preview infrastructure. Settings → Lock Screen now provides opt-in widget configuration, theme samples and a native arrangement editor. It does not yet advertise `lockScreenWidgetVersion` or render standalone widgets on the lock screen. Support must not be inferred from export loading alone. The optional Swift convenience helper remains deferred. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
+**Secure presentation is not yet implemented.** The host loads these exports, validates and reconciles a shared observable offering catalogue, and provides reusable native mount/preview infrastructure. Settings → Lock Screen now provides opt-in widget configuration, theme samples and a native arrangement editor. It does not yet advertise `lockScreenWidgetVersion` or render standalone widgets on the lock screen. Support must not be inferred from export loading alone. An opt-in SwiftUI source helper is available below; it adds no ABI service. This capability is distinct from collapsed lock-screen live activities, lower sneak peeks and tabs.
 
 Providers declare `"lockScreenWidgets"` in manifest `capabilities`, keeping `apiVersion: 1`. Supporting hosts advertise `"lockScreenWidgetVersion":1` in update JSON. Providers must check that advertisement before relying on support; older v1 hosts ignore unknown capabilities.
 
@@ -192,9 +192,9 @@ Appearance requires `material`, one of `"liquidGlass"`, `"frostedGlass"`, `"blur
 | `solid` | Tint-only background, fixed effective alpha 0.95; no glass/blur |
 | `clear` | No background; content remains unaffected |
 
-These values replace the earlier generic `"glass"` value. Exact material composition and secure-window verification remain phase-3 work.
+These values replace the earlier generic `"glass"` value. The shared helper maps Liquid Glass to public macOS 26 `.glassEffect(.clear.tint(...), in:)`, Frosted Glass to `.regularMaterial` plus tint, and Blur to `.thinMaterial` plus tint. Solid is tint-only at 0.95 alpha; Clear emits no background. Physical secure-window material verification remains manual.
 
-The provider constructs its complete widget UI. An optional provider-side Swift helper can construct a composable background from the appearance data, usable in `.background { ... }` or a `ZStack`. Such a helper would be compiled into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance.
+The provider constructs its complete widget UI. The optional `WidgetAppearanceView` constructor and `.widgetAppearance(material:tint:shape:)` modifier compose a passive, accessibility-hidden background behind arbitrary SwiftUI content. They do not clip, pad, recolor or change the opacity of foreground content. Compile the helper source into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance.
 
 Appearance is a snapshot for that factory request:
 
@@ -202,9 +202,40 @@ Appearance is a snapshot for that factory request:
 - Version 1 has no appearance subscriptions or update callbacks.
 - Settings debounces continuous appearance edits before recreating native previews; other context/identity changes deliberately remount. Secure presentation lifecycle remains deferred.
 
-The Settings host resolves OS availability before supplying appearance: Liquid Glass requires macOS 26; frosted glass uses the already-available visual-effect material baseline. When a requested glass treatment is unsupported, it passes `"blur"` instead, preserving the requested preference. The helper does not need to select that OS fallback itself. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
+The Settings host resolves OS availability before supplying appearance: Liquid Glass requires macOS 26; frosted glass uses the already-available visual-effect material baseline. When a requested glass treatment is unsupported, it passes `"blur"` instead, preserving the requested preference. The helper also resolves unavailable Liquid Glass to Blur for standalone callers, retaining the input material/tint rather than mutating requested values. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
 
-The optional Swift helper's signature and implementation are deferred convenience work, not a prerequisite for completing the ABI definitions. This contract does not implement the helper or promise secure-window compatibility for a material.
+#### Using the source helper in a Swift plugin
+
+Copy `boringNotch/components/LockScreenWidgets/WidgetAppearance.swift` into your plugin sources (retain its license/attribution), then include it in your `swiftc` source list or Swift package target. It imports only Foundation and SwiftUI, supports a macOS 14 deployment target with the macOS 26 SDK, and needs no app module, host-linked library or new export. The host's synchronized Xcode group and focused package target compile the same file. `LockScreenWidgetAppearance.swift` contains the app-only adapter; do not copy that file into plugins.
+
+Your existing decoded factory-context type can declare `let appearance: WidgetAppearance`. This small example decodes just that field; continue validating the full context, widget/variant and dimensions in your factory before constructing content:
+
+```swift
+import Foundation
+import SwiftUI
+
+struct AppearanceContext: Decodable {
+    let appearance: WidgetAppearance
+}
+
+func makeSample(contextData: Data) throws -> some View {
+    // Copy the borrowed context JSON during the factory call, then decode it.
+    let context = try JSONDecoder().decode(AppearanceContext.self, from: contextData)
+    return WidgetAppearanceView(
+        material: context.appearance.material,
+        tint: context.appearance.tint,
+        shape: RoundedRectangle(cornerRadius: 12)
+    ) {
+        Text("Provider content").padding(16)
+    }
+    // Equivalent on any View:
+    // content.widgetAppearance(material: context.appearance.material,
+    //                          tint: context.appearance.tint,
+    //                          shape: Capsule())
+}
+```
+
+`WidgetAppearance.Tint(red:green:blue:alpha:)` is public and throwing; both it and JSON decoding reject nonfinite or out-of-range RGBA. `WidgetAppearance.Material` accepts exactly the five documented strings. `resolved(liquidGlassAvailable:)`, `hasBackground` and `effectiveTint` expose pure background semantics without modifying requested values. The provider chooses the shape; no custom glass variants, KVC, host wrapping or subscriptions are involved. Availability does not promise secure-window optical compatibility.
 
 ### Conceptual provider factory
 

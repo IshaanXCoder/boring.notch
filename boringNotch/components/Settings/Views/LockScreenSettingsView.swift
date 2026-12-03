@@ -115,9 +115,7 @@ struct LockScreenSettingsView: View {
                             VStack(spacing: 4) {
                                 ZStack {
                                     Image(nsImage: LockScreenPreviewTemplate.image).resizable().scaledToFill()
-                                    sampleBackground(material)
-                                        .padding(12)
-                                    Text("Aa").font(.headline).foregroundStyle(.white)
+                                    appearanceSample(material)
                                 }.frame(width: 88, height: 60).clipped()
                                 Text(material.title).font(.caption2)
                             }
@@ -129,7 +127,7 @@ struct LockScreenSettingsView: View {
                     }
                 }.padding(3)
             }
-            Text("Approximate host samples, not a promise of physical material rendering. Providers own their content and may override appearance requirements. Solid uses 95% tint alpha; Clear has no background.")
+            Text("Shared SwiftUI helper samples, not a promise of physical material rendering. Providers own their content and may override appearance requirements. Solid uses 95% tint alpha; Clear has no background.")
                 .font(.caption).foregroundStyle(.secondary)
             if let requested = editor.configuration?.requestedAppearance,
                editor.capabilities.resolve(requested).material != requested.material {
@@ -140,17 +138,15 @@ struct LockScreenSettingsView: View {
     }
 
     @ViewBuilder
-    private func sampleBackground(_ material: LockScreenWidgetMaterial) -> some View {
+    private func appearanceSample(_ material: LockScreenWidgetMaterial) -> some View {
         let tint = editor.configuration?.requestedAppearance.tint ?? LockScreenWidgetAppearance.default.tint
-        if material != .clear {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(material == .solid ? AnyShapeStyle(color(.init(red: tint.red, green: tint.green, blue: tint.blue, alpha: 0.95))) : AnyShapeStyle(material == .frostedGlass ? .regularMaterial : material == .blur ? .thinMaterial : .ultraThinMaterial))
-                .overlay {
-                    if material != .solid {
-                        RoundedRectangle(cornerRadius: 10).fill(color(tint))
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(material == .liquidGlass ? 0.7 : 0.15)))
+        let requested = LockScreenWidgetAppearance(material: material, tint: tint)
+        if let appearance = try? editor.capabilities.resolve(requested).swiftUIAppearance() {
+            WidgetAppearanceView(material: appearance.material, tint: appearance.tint,
+                                 shape: RoundedRectangle(cornerRadius: 10)) {
+                Text("Aa").font(.headline).foregroundStyle(.white)
+                    .frame(width: 64, height: 36)
+            }
         }
     }
 
@@ -201,7 +197,12 @@ struct LockScreenSettingsView: View {
                             .font(.system(size: 18, weight: .medium))
                             .foregroundStyle(addHovered ? Color.accentColor : .white.opacity(0.9))
                             .frame(width: 44, height: 44)
-                            .background(addHovered ? Color.accentColor.opacity(0.2) : .white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            .background {
+                                SettingsWidgetGlassBackground(
+                                    shape: RoundedRectangle(cornerRadius: 10),
+                                    tint: addHovered ? Color.accentColor.opacity(0.2) : .white.opacity(0.12),
+                                    interactive: true)
+                            }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -244,7 +245,11 @@ struct LockScreenSettingsView: View {
                             LinearKeyframe(0, duration: 0.06)
                         }
                         .frame(width: 44, height: 44)
-                        .background(.red.opacity(tilted ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 10))
+                        .background {
+                            SettingsWidgetGlassBackground(
+                                shape: RoundedRectangle(cornerRadius: 10),
+                                tint: .red.opacity(tilted ? 0.22 : 0.12))
+                        }
                         .contentShape(Rectangle())
                         .accessibilityLabel("Trash")
                         .help("Drag the selected placed widget here to delete it")
@@ -415,8 +420,13 @@ struct LockScreenSettingsView: View {
             }.padding(20)
         }
         .frame(width: 820, height: 560)
-        .background(.ultraThinMaterial)
-        .background(Color.white.opacity(0.04))
+        .background {
+            SettingsWidgetGlassBackground(
+                shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                fallback: AnyShapeStyle(.ultraThinMaterial), tint: .white.opacity(0.04))
+        }
+        // Remove the default sheet fill, not the native sheet/window boundary.
+        .presentationBackground(.clear)
         .onAppear { stabilizePickerSelection() }
         .onChange(of: providers) { _, _ in stabilizePickerSelection() }
     }
@@ -439,7 +449,11 @@ struct LockScreenSettingsView: View {
                         Image(systemName: added ? "checkmark" : "plus")
                             .font(.system(size: 16, weight: .medium))
                             .frame(width: 44, height: 44)
-                            .background(.regularMaterial, in: Circle())
+                            .background {
+                                SettingsWidgetGlassBackground(
+                                    shape: Circle(), fallback: AnyShapeStyle(.regularMaterial),
+                                    interactive: !added && editor.configuration?.enabled == true)
+                            }
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -470,6 +484,28 @@ struct LockScreenSettingsView: View {
 
     private func color(_ tint: LockScreenWidgetTint) -> Color {
         Color(.sRGB, red: tint.red, green: tint.green, blue: tint.blue, opacity: tint.alpha)
+    }
+}
+
+/// Settings chrome only: never wrap the canvas or provider-owned native widget content.
+private struct SettingsWidgetGlassBackground<S: Shape>: View {
+    let shape: S
+    var fallback = AnyShapeStyle(Color.clear)
+    var tint: Color = .clear
+    var interactive = false
+
+    var body: some View {
+        Group {
+            if #available(macOS 26.0, *) {
+                shape.fill(.clear)
+                    .glassEffect(.clear.tint(tint).interactive(interactive), in: shape)
+            } else {
+                shape.fill(fallback)
+                    .overlay(shape.fill(tint))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

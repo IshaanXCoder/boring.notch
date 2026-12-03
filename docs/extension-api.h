@@ -322,8 +322,8 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * data for .background {} or a ZStack. Helper use is optional; providers can
  * ignore appearance and supply their own styling. No SwiftUI value crosses the
  * C ABI, no host appearance accessor is required, and no mandatory host wrapper
- * is applied. A Swift convenience helper's signature/implementation is deferred
- * and is not required to complete the ABI definitions.
+ * is applied. The optional WidgetAppearance.swift source helper is compiled
+ * into Swift providers; see docs/extensions.md for integration and mapping.
  * In phase 3 the host resolves OS availability before supplying appearance,
  * falling back to "blur" when a requested glass treatment is unsupported.
  * Secure-window material behavior still requires physical verification;
