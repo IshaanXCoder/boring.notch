@@ -18,10 +18,11 @@ log stream --style compact --predicate 'eventMessage CONTAINS "[WidgetInput]"'
 
 1. Open Settings → Lock Screen and enable widgets. No screen locking is needed.
 2. Click a **placed canvas widget**, then drag it from an off-center point. Canvas
-   clicks should select; a shelf offering intentionally has an empty click handler
-   and only supports drag-to-add.
-3. Drag an offering from Registered offerings onto the canvas. Note whether it is
-   already placed (one placement per provider/widget).
+   clicks should select; the native drag targets are only used for placed widgets.
+3. Open the bottom-left **+** picker and click a variant's top-right **+**. It adds
+   at the exact display center through the editor transaction, not native dragging.
+   Already placed identities are disabled; rejected adds keep the sheet open with
+   a reason. Picker clicks do not emit native drag diagnostics.
 4. Test Escape, release outside the canvas, and a valid canvas drop separately.
 5. Capture the messages and macOS version. Reopen the pane to remount sources if
    the per-source logging budget is exhausted. Relaunch without the environment

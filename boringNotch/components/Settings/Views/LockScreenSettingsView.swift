@@ -18,7 +18,11 @@ struct LockScreenSettingsView: View {
         registry: .shared, display: { LockScreenWidgetDisplayAdapter.selectedDisplay() },
         load: { try LockScreenWidgetConfigurationStore.load() },
         save: { try LockScreenWidgetConfigurationStore.save($0) })
+    @ObservedObject private var extensions = ExtensionManager.shared
     @State private var providerID: String?
+    @State private var showingPicker = false
+    @State private var addHovered = false
+    @State private var pickerError: String?
     @State private var displayRevision = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var trashHoverToken: UUID?
@@ -51,11 +55,11 @@ struct LockScreenSettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     selectionControls
                 } header: { Text("Arrangement") }
-                Section { shelf } header: { Text("Registered offerings") }
                 appearanceSection
             }
         }
         .navigationTitle("Lock Screen")
+        .sheet(isPresented: $showingPicker) { widgetPicker }
         .onChange(of: storedConfiguration) { _, _ in editor.reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             displayRevision += 1
@@ -175,38 +179,71 @@ struct LockScreenSettingsView: View {
                         .allowsHitTesting(false)
                 }
                 .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(editor: editor, transform: transform, trash: false))
-                .overlay(alignment: .bottomTrailing) {
-                    if editor.selection != nil || trashFeedbackToken != nil {
-                        let tilted = trashHoverToken == editor.activeToken && trashHoverToken != nil
-                        Image(systemName: "trash")
+                .overlay(alignment: .bottomLeading) {
+                    Button {
+                        editor.cancelDrag()
+                        pickerError = nil
+                        showingPicker = true
+                    } label: {
+                        Image(systemName: "plus")
                             .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(.red.opacity(0.9))
-                            .rotationEffect(.degrees(tilted && !reduceMotion ? -12 : 0))
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: tilted)
-                            .keyframeAnimator(initialValue: CGFloat.zero, trigger: trashFeedbackToken) { [reduceMotion] content, offset in
-                                content.offset(x: reduceMotion ? 0 : offset)
-                            } keyframes: { _ in
-                                let distance: CGFloat = trashFeedbackToken == nil ? 0 : 3
-                                LinearKeyframe(-distance, duration: 0.06)
-                                LinearKeyframe(distance, duration: 0.06)
-                                LinearKeyframe(-distance * 0.66, duration: 0.06)
-                                LinearKeyframe(distance * 0.66, duration: 0.06)
-                                LinearKeyframe(0, duration: 0.06)
-                            }
+                            .foregroundStyle(addHovered ? Color.accentColor : .white.opacity(0.9))
                             .frame(width: 44, height: 44)
-                            .background(.red.opacity(tilted ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 10))
+                            .background(addHovered ? Color.accentColor.opacity(0.2) : .white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
                             .contentShape(Rectangle())
-                            .accessibilityLabel("Trash")
-                            .help("Drag the selected placed widget here to delete it")
-                            .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(
-                                editor: editor, transform: transform, trash: true,
-                                trashHoverChanged: { token, hovering in
-                                    if hovering, editor.activeToken == token { trashHoverToken = token }
-                                    else if trashHoverToken == token { trashHoverToken = nil }
-                                },
-                                trashDeleted: { token in trashFeedbackToken = token }))
-                            .padding(12)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add widget")
+                    .help("Choose a widget to add at the display center")
+                    .onHover { hovering in
+                        guard hovering != addHovered else { return }
+                        addHovered = hovering
+                        if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                    }
+                    .onChange(of: showingPicker) { _, showing in
+                        if showing && addHovered {
+                            NSCursor.pop()
+                            addHovered = false
+                        }
+                    }
+                    .onDisappear {
+                        if addHovered {
+                            NSCursor.pop()
+                            addHovered = false
+                        }
+                    }
+                    .padding(12)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    let tilted = trashHoverToken == editor.activeToken && trashHoverToken != nil
+                    Image(systemName: "trash")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.red.opacity(0.9))
+                        .rotationEffect(.degrees(tilted && !reduceMotion ? -12 : 0))
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: tilted)
+                        .keyframeAnimator(initialValue: CGFloat.zero, trigger: trashFeedbackToken) { [reduceMotion] content, offset in
+                            content.offset(x: reduceMotion ? 0 : offset)
+                        } keyframes: { _ in
+                            let distance: CGFloat = trashFeedbackToken == nil ? 0 : 3
+                            LinearKeyframe(-distance, duration: 0.06)
+                            LinearKeyframe(distance, duration: 0.06)
+                            LinearKeyframe(-distance * 0.66, duration: 0.06)
+                            LinearKeyframe(distance * 0.66, duration: 0.06)
+                            LinearKeyframe(0, duration: 0.06)
+                        }
+                        .frame(width: 44, height: 44)
+                        .background(.red.opacity(tilted ? 0.22 : 0.12), in: RoundedRectangle(cornerRadius: 10))
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Trash")
+                        .help("Drag the selected placed widget here to delete it")
+                        .onDrop(of: [widgetDragType], delegate: WidgetEditorDrop(
+                            editor: editor, transform: transform, trash: true,
+                            trashHoverChanged: { token, hovering in
+                                if hovering, editor.activeToken == token { trashHoverToken = token }
+                                else if trashHoverToken == token { trashHoverToken = nil }
+                            },
+                            trashDeleted: { token in trashFeedbackToken = token }))
+                        .padding(12)
                 }
             }
             .aspectRatio(frame.width / frame.height, contentMode: .fit)
@@ -262,7 +299,7 @@ struct LockScreenSettingsView: View {
            let placement = editor.configuration?.placements.first(where: { $0.identity == selected }) {
             let offering = registry.offerings.first { $0.id == selected }
             VStack(alignment: .leading) {
-                Text("\(selected.providerID) / \(offering?.descriptor.title ?? selected.widgetID)").font(.caption)
+                Text("\(providerName(selected.providerID)) / \(offering?.descriptor.title ?? selected.widgetID)").font(.caption)
                 if let offering {
                     Picker("Variant", selection: Binding(get: { placement.variantID }, set: {
                         _ = editor.changeVariant(identity: selected, variantID: $0)
@@ -282,54 +319,127 @@ struct LockScreenSettingsView: View {
         }
     }
 
-    private var shelf: some View {
-        let providers = Array(Set(registry.offerings.map { $0.id.providerID })).sorted()
+    private var pickerProviders: [String] {
+        Array(Set(registry.offerings.map { $0.id.providerID })).sorted {
+            let lhs = providerName($0), rhs = providerName($1)
+            return lhs == rhs ? $0 < $1 : lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }
+    }
+
+    private func providerName(_ id: String) -> String {
+        let offerings = registry.offerings.filter { $0.id.providerID == id }
+        if offerings.first?.provenance == .extension,
+           let name = extensions.installed.first(where: { $0.id == id })?.name
+            .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        if id == "builtin.now-playing" { return "Now Playing" }
+        // Descriptor titles are validated human-readable metadata; never promote raw IDs.
+        return offerings.first?.descriptor.title ?? "Unavailable provider"
+    }
+
+    private var widgetPicker: some View {
+        let providers = pickerProviders
         let selected = providers.contains(providerID ?? "") ? providerID : providers.first
-        return VStack(alignment: .leading) {
-            if providers.isEmpty {
-                Text("No registered widget offerings. Enabled providers appear here when they publish widgets.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                GeometryReader { geometry in
-                    HStack(alignment: .top, spacing: 8) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(providers, id: \.self) { provider in
-                                    Button { providerID = provider } label: {
-                                        VStack(alignment: .leading) {
-                                            Text(provider).lineLimit(2)
-                                            Text(registry.offerings.first { $0.id.providerID == provider }?.provenance == .extension ? "Extension" : "Built-in")
-                                                .foregroundStyle(.secondary)
-                                        }.font(.caption2)
-                                    }.buttonStyle(.plain).foregroundStyle(selected == provider ? Color.accentColor : .primary)
+        return VStack(spacing: 0) {
+            HStack {
+                Text("Add Widgets").font(.title2.weight(.semibold))
+                Spacer()
+            }.padding(20)
+            Divider()
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(providers, id: \.self) { provider in
+                            Button { providerID = provider } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(providerName(provider)).font(.headline).lineLimit(2)
+                                    Text(registry.offerings.first { $0.id.providerID == provider }?.provenance == .extension ? "Extension" : "Built-in")
+                                        .font(.caption).foregroundStyle(.secondary)
                                 }
-                            }
-                        }.frame(width: geometry.size.width * 0.15)
-                        ScrollView(.horizontal) {
-                            LazyHStack(alignment: .top, spacing: 10) {
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(selected == provider ? Color.accentColor.opacity(0.18) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 10))
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            .accessibilityAddTraits(selected == provider ? .isSelected : [])
+                        }
+                    }.padding(12)
+                }.frame(width: 200)
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if let selected {
+                            Text(providerName(selected)).font(.title2.weight(.semibold))
+                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 28) {
                                 ForEach(registry.offerings.filter { $0.id.providerID == selected }) { offering in
                                     ForEach(offering.descriptor.variants, id: \.id) { variant in
-                                        VStack(spacing: 5) {
-                                            nativePreview(identity: offering.id, variant: variant, scale: min(1, 130 / variant.width, 72 / variant.height))
-                                                .frame(width: 130, height: 72)
-                                                .background(.black.opacity(0.15))
-                                            Text("\(offering.descriptor.title) · \(variant.title)").lineLimit(1)
-                                            Text("\(Int(variant.width)) × \(Int(variant.height)) pt").foregroundStyle(.secondary)
-                                        }.font(.caption2).frame(width: 140)
-                                        .contentShape(Rectangle())
-                                        .overlay {
-                                            WidgetDragSource(editor: editor, identity: offering.id,
-                                                             variantID: variant.id, moving: false, select: {})
-                                        }
-                                        .help("Drag to add. One placement per provider/widget.")
+                                        pickerCard(offering: offering, variant: variant)
                                     }
                                 }
                             }
+                        } else {
+                            Text("No widgets available").font(.headline)
+                            Text("Enabled providers appear here when they publish widgets.")
+                                .foregroundStyle(.secondary)
                         }
-                    }
-                }.frame(height: 125)
+                    }.padding(24)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            Divider()
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Use + to add at the display center. One placement per widget.")
+                        .foregroundStyle(.secondary)
+                    if let pickerError {
+                        Label(pickerError, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                    }
+                }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                Button("Done") { showingPicker = false }
+                    .keyboardShortcut(.defaultAction)
+            }.padding(20)
         }
+        .frame(width: 820, height: 560)
+        .background(.ultraThinMaterial)
+        .background(Color.white.opacity(0.04))
+        .onAppear { stabilizePickerSelection() }
+        .onChange(of: providers) { _, _ in stabilizePickerSelection() }
+    }
+
+    private func stabilizePickerSelection() {
+        if !pickerProviders.contains(providerID ?? "") { providerID = pickerProviders.first }
+    }
+
+    private func pickerCard(offering: LockScreenWidgetOffering, variant: LockScreenWidgetVariant) -> some View {
+        let added = editor.configuration?.placements.contains { $0.identity == offering.id } == true
+        return VStack(spacing: 10) {
+            nativePreview(identity: offering.id, variant: variant,
+                          scale: min(1, 220 / variant.width, 150 / variant.height))
+                .frame(width: 220, height: 150)
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        pickerError = LockScreenWidgetPicker.add(identity: offering.id, variantID: variant.id, editor: editor)
+                        if pickerError == nil { showingPicker = false }
+                    } label: {
+                        Image(systemName: added ? "checkmark" : "plus")
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(width: 44, height: 44)
+                            .background(.regularMaterial, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(added || editor.configuration?.enabled != true)
+                    .accessibilityLabel("\(added ? "Already added" : "Add") \(offering.descriptor.title), \(variant.title)")
+                    .help(added ? "Already placed. Move it or change its variant in the arrangement." : "Add at the display center")
+                    .padding(6)
+                }
+            Text("\(offering.descriptor.title) · \(variant.title)").font(.headline)
+            Text(added ? "Already added" : "\(Int(variant.width)) × \(Int(variant.height)) pt")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
@@ -451,8 +561,7 @@ struct WidgetDragSource: NSViewRepresentable {
                     image.addRepresentation(bitmap)
                 }
             }
-            // Moves retain the grab, including threshold movement. Shelf adds instead
-            // center the thumbnail under the pointer (its size is not the canvas widget size).
+            // Placed-widget moves retain the grab, including threshold movement.
             let anchor = source.moving ? start : CGPoint(x: bounds.midX, y: bounds.midY)
             draggingItem.setDraggingFrame(bounds.offsetBy(dx: point.x - anchor.x, dy: point.y - anchor.y), contents: image)
             diagnose("starting native dragging session")

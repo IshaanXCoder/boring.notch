@@ -31,7 +31,7 @@ let package = Package(
                       "LiveActivities/BoringBattery.swift", "LiveActivities/MarqueeTextView.swift",
                       "LiveActivities/BuiltinLiveActivityViews.swift", "LiveActivities/BluetoothNoticeManager.swift",
                       "LiveActivities/Extensions/ExtensionManager.swift"],
-            sources: ["LockScreenWidgets", "Settings/LockScreenWidgetSnapping.swift", "LiveActivities/Core", "LiveActivities/LiveActivityCenter.swift",
+            sources: ["LockScreenWidgets", "Settings/LockScreenWidgetSnapping.swift", "Settings/LockScreenWidgetPicker.swift", "LiveActivities/Core", "LiveActivities/LiveActivityCenter.swift",
                       "LiveActivities/NotchActivityHost.swift", "LiveActivities/NotchActivityLayoutMetrics.swift",
                       "LiveActivities/LockedLiveActivityView.swift", "LiveActivities/NotificationActivitySource.swift",
                       "LiveActivities/MusicActivitySource.swift", "LiveActivities/BatteryActivitySource.swift",

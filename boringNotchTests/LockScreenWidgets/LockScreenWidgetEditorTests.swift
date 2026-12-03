@@ -70,6 +70,75 @@ final class LockScreenWidgetEditorTests: XCTestCase {
         XCTAssertTrue(editor.drop(token: token, center: center))
     }
 
+    func testPickerClickAddsExactCenterAndRejectsDuplicateOrOverlap() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, registry, provider) = fixture(storage: storage)
+            let descriptor = LockScreenWidgetDescriptor(id: "widget", title: "Now Playing", variants: [
+                .init(id: "standard", title: "Standard", width: 320, height: 112)
+            ])
+            registry.replace(providerID: identity.providerID,
+                             snapshot: .init(lockScreenWidgets: [descriptor]), source: provider)
+            XCTAssertNil(LockScreenWidgetPicker.add(identity: identity, variantID: "standard", editor: editor))
+            XCTAssertEqual(try storage.load().placements.first?.center, .init(x: 0.5, y: 0.5))
+            XCTAssertEqual(storage.writes, 1)
+            XCTAssertEqual(editor.selection, identity)
+            XCTAssertNil(editor.activeToken)
+            XCTAssertNotNil(LockScreenWidgetPicker.add(identity: identity, variantID: "standard", editor: editor))
+            XCTAssertEqual(storage.writes, 1)
+
+            let other = LockScreenWidgetIdentity(providerID: "other", widgetID: "widget")
+            registry.replace(providerID: other.providerID,
+                             snapshot: .init(lockScreenWidgets: [descriptor]), source: provider)
+            let error = LockScreenWidgetPicker.add(identity: other, variantID: "standard", editor: editor)
+            XCTAssertTrue(error?.contains("Overlaps another widget") == true)
+            XCTAssertEqual(storage.writes, 1)
+            XCTAssertNil(editor.activeToken)
+            XCTAssertEqual(try storage.load().placements.count, 1)
+        }
+    }
+
+    func testPickerCenterHonorsDisplayGeometryAndSaveFailure() async throws {
+        try await MainActor.run {
+            for height in [900.0, 1120.0, 600.0, 450.0] {
+                let storage = try EditorStorage()
+                let registry = LockScreenWidgetRegistry()
+                let provider = EditorProvider()
+                registry.replace(providerID: identity.providerID, snapshot: .init(lockScreenWidgets: [
+                    .init(id: identity.widgetID, title: "Now Playing", variants: [
+                        .init(id: "standard", title: "Standard", width: 320, height: 112)
+                    ])
+                ]), source: provider)
+                let display = LockScreenWidgetDisplay(displayUUID: UUID().uuidString, displayID: 1,
+                    isBuiltIn: true, isMain: true, frame: CGRect(x: -1440, y: 200, width: 1440, height: height))
+                let editor = LockScreenWidgetEditor(registry: registry, display: { display },
+                    load: { try storage.load() }, save: { try storage.save($0) })
+                let error = LockScreenWidgetPicker.add(identity: identity, variantID: "standard", editor: editor)
+                if height >= 600 {
+                    XCTAssertNil(error, "320 × 112 must fit the center on a 1440 × \(height) display")
+                    XCTAssertEqual(try storage.load().placements.first?.center, .init(x: 0.5, y: 0.5))
+                } else {
+                    XCTAssertTrue(error?.contains("Overlaps predicted authentication area") == true)
+                    XCTAssertEqual(storage.writes, 0)
+                }
+                XCTAssertNil(editor.activeToken)
+            }
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage, noDisplay: true)
+            XCTAssertTrue(LockScreenWidgetPicker.add(identity: identity, variantID: "small", editor: editor)?
+                .contains("No selected display") == true)
+            XCTAssertEqual(storage.writes, 0)
+            XCTAssertNil(editor.activeToken)
+
+            let (savingEditor, _, _) = fixture(storage: storage)
+            storage.failSave = true
+            XCTAssertTrue(LockScreenWidgetPicker.add(identity: identity, variantID: "small", editor: savingEditor)?
+                .contains("Cannot save") == true)
+            XCTAssertEqual(storage.writes, 0)
+            XCTAssertNil(savingEditor.activeToken)
+        }
+    }
+
     func testValidDropPersistsAndMoveKeepsIdentity() async throws {
         try await MainActor.run {
             let storage = try EditorStorage()

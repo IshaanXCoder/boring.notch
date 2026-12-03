@@ -252,6 +252,16 @@
     "%@ / year" : {
 
     },
+    "%@ %@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ %2$@, %3$@"
+          }
+        }
+      }
+    },
     "%@ is only needed when using built-in macOS control sources for OSD replacement. External sources like BetterDisplay or Lunar do not require it. You can enable it later in OSD settings if needed." : {
       "localizations" : {
         "de" : {
@@ -1276,6 +1286,9 @@
         }
       }
     },
+    "Add at the display center" : {
+
+    },
     "Add manually" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -1449,6 +1462,12 @@
           }
         }
       }
+    },
+    "Add widget" : {
+
+    },
+    "Add Widgets" : {
+
     },
     "All Applications" : {
       "localizations" : {
@@ -1734,6 +1753,12 @@
           }
         }
       }
+    },
+    "Already added" : {
+
+    },
+    "Already placed. Move it or change its variant in the arrangement." : {
+
     },
     "Always follow active display" : {
       "comment" : "A toggle that allows the user to have Boring Notch follow the active display.",
@@ -6157,6 +6182,9 @@
         }
       }
     },
+    "Choose a widget to add at the display center" : {
+
+    },
     "Choose an application to open the document \"%@\"." : {
       "localizations" : {
         "es" : {
@@ -10451,9 +10479,6 @@
     "Drag the selected placed widget here to delete it" : {
 
     },
-    "Drag to add. One placement per provider/widget." : {
-
-    },
     "Drag to position. Select a widget, then drag it to Trash to remove it. Escape or an empty canvas click dismisses selection. The grid is visual only." : {
 
     },
@@ -11739,6 +11764,9 @@
       }
     },
     "Enabled" : {
+
+    },
+    "Enabled providers appear here when they publish widgets." : {
 
     },
     "Enjoy your free time!" : {
@@ -19884,7 +19912,7 @@
     "No matching extensions" : {
 
     },
-    "No registered widget offerings. Enabled providers appear here when they publish widgets." : {
+    "No widgets available" : {
 
     },
     "Normalize gesture direction" : {
@@ -23967,9 +23995,6 @@
 
     },
     "Refreshing extensions…" : {
-
-    },
-    "Registered offerings" : {
 
     },
     "Release name" : {
@@ -31371,6 +31396,9 @@
           }
         }
       }
+    },
+    "Use + to add at the display center. One placement per widget." : {
+
     },
     "Use accent color" : {
       "localizations" : {
