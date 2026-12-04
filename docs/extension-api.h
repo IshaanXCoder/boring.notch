@@ -222,8 +222,10 @@ void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
  * Separate from collapsed lock-screen activities, sneak peeks and tabs.
  * apiVersion remains 1. Supporting hosts advertise lockScreenWidgetVersion: 1
  * in update JSON; providers must check that advertisement before relying on
- * support. The current host loads publications and provides native mount/preview
- * infrastructure, but does not yet advertise support or provide secure rendering.
+ * support. The current host implements native previews and internal secure
+ * panels gated by lock/awake/active-session state and explicit activation after
+ * desktop lock cleanup. External support remains UNADVERTISED; physical
+ * lock-screen presentation, materials and input verification is incomplete.
  * Both publication and native view factory exports below are required when
  * manifest capabilities includes "lockScreenWidgets". These declarations alone
  * do not provide rendering support.
@@ -276,12 +278,14 @@ void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
  * Never silently substitute another widget/variant. It becomes eligible again
  * if its saved identity returns, subject to presentation gates.
  * Unavailable offerings cannot supply new mounts. Detach provider-owned UI
- * before destroying its instance. Exact secure-mount cleanup timing remains
- * phase-3 implementation work; this does not relax the teardown ordering.
+ * before destroying its instance. Revocation synchronously detaches content and
+ * closes active/retiring secure hosts. Ordinary unlock disables input immediately
+ * and may briefly retain passive visuals for a host-owned fade; sleep, inactive
+ * session and stop close hosts synchronously.
  */
 const char *bn_extension_lock_screen_widgets_v1(void *instance);
 
-/* Standalone lock-screen widget native factory (native host infrastructure only).
+/* Standalone lock-screen widget native factory (preview and internal secure host).
  * Main-thread only. Return a NEW +1 retained NSViewController for every request,
  * including separate previews and displays. Host consumes that retain using
  * takeRetainedValue(). Never share controllers across requests. SwiftUI content
@@ -337,7 +341,7 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * Atoll-derived Liquid renderer uses private variant/backdrop APIs with
  * compatibility risks; missing class uses blur, missing setter retains default
  * native glass. Other materials and pre-macOS 26 fallback remain unchanged.
- * In phase 3 the host resolves OS availability before supplying appearance,
+ * The host resolves OS availability before supplying appearance,
  * falling back to "blur" when a requested glass treatment is unsupported.
  * Secure-window material behavior still requires physical verification;
  * OS availability alone
@@ -347,8 +351,10 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * composition, and owns layout, styling and live content updates. Host owns
  * mounting, placement, display targeting, bounds, clipping and presentation
  * eligibility. Preferred/intrinsic size cannot enlarge the footprint. Actual
- * lock-screen mounts are passive; preview context does not grant control over
- * the host arrangement canvas.
+ * extension lock-screen mounts remain passive; all previews are passive and
+ * do not grant control over the host arrangement canvas. The built-in Now
+ * Playing secure mouse-button exception is host-internal registration policy,
+ * not an extension capability or context field, and grants no keyboard focus.
  *
  * NULL produces a host-owned unavailable placeholder in preview; on the lock
  * screen it suppresses that mount without an empty background panel. Keep the
@@ -356,7 +362,9 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  *
  * Before presenting a mount with changed variant, purpose, target display or
  * dimensions, provider generation or appearance context, host must request a
- * fresh controller. NULL previews retry only on explicit remount, not layout.
+ * fresh controller. NULL results retry only on deliberate remount, not layout
+ * or frame-only refresh. Secure suppression tracks only the current eligible
+ * identity; a new eligible lifecycle, generation or context permits retry.
  * Title-only changes must
  * preserve controller identity. Ordinary content updates use provider models
  * without republishing. Keep durable state outside the controller so recreation

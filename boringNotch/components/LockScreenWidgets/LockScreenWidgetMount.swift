@@ -34,9 +34,15 @@ private struct LockScreenWidgetNativeContent: NSViewControllerRepresentable {
     }
 }
 
-/// Native content is passive; the outer host owns arrangement gestures.
+/// Passive unless an authorized secure mount explicitly enables mouse buttons.
 private final class PassiveLockScreenWidgetView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    var allowsMouseButtons = false
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        allowsMouseButtons ? super.hitTest(point) : nil
+    }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { allowsMouseButtons }
 }
 
 /// Registry tracks this host weakly; the mounted host exclusively owns its child.
@@ -48,6 +54,16 @@ final class LockScreenWidgetContainer: NSViewController {
     private var placeholder: NSTextField?
     private let boundary = PassiveLockScreenWidgetView()
     private var cancelled = false
+    private(set) var allowsSecureMouseButtons = false
+
+    func authorizeMouseButtons(_ allowed: Bool) {
+        guard !cancelled else { return }
+        allowsSecureMouseButtons = allowed && !preview
+        boundary.allowsMouseButtons = allowsSecureMouseButtons
+        if isViewLoaded {
+            (view as? PassiveLockScreenWidgetView)?.allowsMouseButtons = allowsSecureMouseButtons
+        }
+    }
 
     init(size: LockScreenWidgetContext.ContentSize, preview: Bool) {
         self.size = size
@@ -58,6 +74,7 @@ final class LockScreenWidgetContainer: NSViewController {
 
     override func loadView() {
         view = PassiveLockScreenWidgetView(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height))
+        (view as? PassiveLockScreenWidgetView)?.allowsMouseButtons = allowsSecureMouseButtons
         view.wantsLayer = true
         view.layer?.masksToBounds = true
         boundary.frame = view.bounds
@@ -110,6 +127,7 @@ final class LockScreenWidgetContainer: NSViewController {
     }
 
     func unmount() {
+        authorizeMouseButtons(false)
         cancelled = true
         let controller = content
         content = nil

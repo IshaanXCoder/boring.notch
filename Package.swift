@@ -18,7 +18,8 @@ let package = Package(
             path: "boringNotchTests/LockScreenWidgets",
             sources: ["LockScreenWidgetTests.swift", "LockScreenWidgetRegistryTests.swift",
                       "LockScreenWidgetPresentationTests.swift", "LockScreenWidgetEditorTests.swift",
-                      "LockScreenWidgetSnappingTests.swift",
+                      "LockScreenWidgetSecurePresentationControllerTests.swift",
+                      "NowPlayingLockScreenWidgetTests.swift", "LockScreenWidgetSnappingTests.swift",
                       "LockScreenWidgetAppearanceSDKTests.swift"]
         ),
         .target(

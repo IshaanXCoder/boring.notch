@@ -269,6 +269,55 @@ final class LockScreenWidgetRegistryTests: XCTestCase {
         }
     }
 
+    func testExplicitBuiltInMousePolicyIsSecureOnlyAndRevokesStaleAuthorization() throws {
+        let registry = LockScreenWidgetRegistry(), provider = Provider()
+        provider.makeController = {
+            let controller = NSViewController()
+            controller.view = NSButton(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+            return controller
+        }
+        let secureContext = context(display: UUID().uuidString, purpose: .lockScreen)
+        registry.replace(providerID: id.providerID, snapshot: snapshot(), source: provider,
+                         allowsSecureMouseButtons: true)
+        let secureID = try XCTUnwrap(registry.mountIdentity(for: id, context: secureContext))
+        let previewID = try XCTUnwrap(registry.mountIdentity(for: id, context: context()))
+        let secure = registry.mount(secureID), preview = registry.mount(previewID)
+        XCTAssertTrue(secure.allowsSecureMouseButtons)
+        XCTAssertFalse(preview.allowsSecureMouseButtons)
+        XCTAssertNotNil(secure.view.hitTest(NSPoint(x: 40, y: 40)) as? NSButton)
+        XCTAssertNil(preview.view.hitTest(NSPoint(x: 40, y: 40)))
+        XCTAssertFalse(secure.view.mouseDownCanMoveWindow)
+        XCTAssertFalse(secure.view.acceptsFirstResponder)
+        XCTAssertTrue(secure.view.acceptsFirstMouse(for: nil))
+        registry.replace(providerID: id.providerID, snapshot: snapshot(), source: provider)
+        XCTAssertNil(secure.content)
+        XCTAssertFalse(secure.allowsSecureMouseButtons)
+        XCTAssertNil(secure.view.hitTest(NSPoint(x: 40, y: 40)))
+        XCTAssertNotEqual(registry.mountIdentity(for: id, context: secureContext), secureID)
+        let stale = registry.mount(secureID)
+        XCTAssertNil(stale.content)
+        XCTAssertFalse(stale.allowsSecureMouseButtons)
+        registry.replace(providerID: id.providerID, snapshot: snapshot(), source: provider,
+                         provenance: .extension, allowsSecureMouseButtons: true)
+        let extensionID = try XCTUnwrap(registry.mountIdentity(for: id, context: secureContext))
+        XCTAssertFalse(extensionID.allowsSecureMouseButtons)
+        XCTAssertFalse(registry.mount(extensionID).allowsSecureMouseButtons)
+    }
+
+    func testPolicyRevocationDuringFactoryCannotInstallInteractiveContent() throws {
+        let registry = LockScreenWidgetRegistry(), provider = Provider()
+        registry.replace(providerID: id.providerID, snapshot: snapshot(), source: provider,
+                         allowsSecureMouseButtons: true)
+        let identity = try XCTUnwrap(registry.mountIdentity(
+            for: id, context: context(display: UUID().uuidString, purpose: .lockScreen)))
+        provider.onCreate = {
+            registry.replace(providerID: self.id.providerID, snapshot: self.snapshot(), source: provider)
+        }
+        let host = registry.mount(identity)
+        XCTAssertNil(host.content)
+        XCTAssertFalse(host.allowsSecureMouseButtons)
+    }
+
     func testNullDoesNotBusyRetryAndReentrantWithdrawalRejectsController() throws {
         let registry = LockScreenWidgetRegistry(), provider = Provider()
         provider.unavailable = true

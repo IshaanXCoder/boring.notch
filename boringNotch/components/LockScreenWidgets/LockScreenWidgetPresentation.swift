@@ -100,7 +100,7 @@ enum LockScreenWidgetPresentationResolver {
             }
         }
         // Disabled is a neutral global eligibility gate, not loss of saved entries
-        // or a substitute for geometry diagnostics. Session activation is Phase 3.
+        // or a substitute for geometry diagnostics. The secure controller owns session activation.
         if !configuration.enabled {
             for index in results.indices { results[index].reasons.append(.disabled) }
         }

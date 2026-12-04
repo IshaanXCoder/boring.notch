@@ -27,6 +27,7 @@ struct LockScreenWidgetMountID: Hashable {
     let widget: LockScreenWidgetIdentity
     let generation: UUID
     let context: LockScreenWidgetContext
+    var allowsSecureMouseButtons: Bool = false
 }
 
 @MainActor
@@ -36,6 +37,7 @@ final class LockScreenWidgetRegistry: ObservableObject {
 
     private struct Entry {
         let provenance: LockScreenWidgetProvenance
+        let allowsSecureMouseButtons: Bool
         let descriptor: LockScreenWidgetDescriptor
         let source: any LockScreenWidgetProvider
         let variants: [String: UUID]
@@ -48,7 +50,10 @@ final class LockScreenWidgetRegistry: ObservableObject {
     private var mounts: [Mount] = []
 
     func replace(providerID: String, snapshot: LockScreenWidgetSnapshot,
-                 source: any LockScreenWidgetProvider, provenance: LockScreenWidgetProvenance = .builtIn) {
+                 source: any LockScreenWidgetProvider, provenance: LockScreenWidgetProvenance = .builtIn,
+                 allowsSecureMouseButtons: Bool = false) {
+        // Host-only registration metadata, never a provider manifest/context capability.
+        let mouseButtons = provenance == .builtIn && allowsSecureMouseButtons
         guard !providerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               (try? snapshot.validate()) != nil else {
             remove(providerID: providerID)
@@ -64,9 +69,12 @@ final class LockScreenWidgetRegistry: ObservableObject {
                 // Titles are metadata, not native layout identity.
                 let unchanged = old?.source === source && previous?.width == variant.width
                     && previous?.height == variant.height
+                    && old?.allowsSecureMouseButtons == mouseButtons
+                    && old?.provenance == provenance
                 variants[variant.id] = unchanged ? old?.variants[variant.id] ?? UUID() : UUID()
             }
-            next[id] = Entry(provenance: provenance, descriptor: descriptor, source: source, variants: variants)
+            next[id] = Entry(provenance: provenance, allowsSecureMouseButtons: mouseButtons,
+                             descriptor: descriptor, source: source, variants: variants)
         }
         entries = next
         detachInvalidMounts()
@@ -87,7 +95,8 @@ final class LockScreenWidgetRegistry: ObservableObject {
               let variant = entry.descriptor.variants.first(where: { $0.id == context.variantID }),
               (try? context.validate(for: variant)) != nil,
               let generation = entry.variants[variant.id] else { return nil }
-        return LockScreenWidgetMountID(widget: id, generation: generation, context: context)
+        return LockScreenWidgetMountID(widget: id, generation: generation, context: context,
+                                       allowsSecureMouseButtons: context.purpose == .lockScreen && entry.allowsSecureMouseButtons)
     }
 
     func mount(_ identity: LockScreenWidgetMountID) -> LockScreenWidgetContainer {
@@ -103,6 +112,7 @@ final class LockScreenWidgetRegistry: ObservableObject {
         // Track the pending owner before loading or inserting provider-native UI.
         mounts.removeAll { $0.container == nil }
         mounts.append(Mount(identity: identity, container: container))
+        container.authorizeMouseButtons(identity.allowsSecureMouseButtons)
         container.install(controller)
         if mountIdentity(for: identity.widget, context: identity.context) != identity {
             container.unmount()
