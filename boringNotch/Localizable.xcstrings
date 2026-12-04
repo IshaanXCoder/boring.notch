@@ -2311,6 +2311,9 @@
         }
       }
     },
+    "Appearance is a persistent host request for previews and actual widgets. Providers may override it. Solid uses 95% tint alpha; Clear has no background." : {
+
+    },
     "Apple Music" : {
       "comment" : "Apple Music service name.",
       "localizations" : {
@@ -2322,9 +2325,6 @@
         }
       },
       "shouldTranslate" : false
-    },
-    "Approximate host samples, not a promise of physical material rendering. Providers own their content and may override appearance requirements. Solid uses 95% tint alpha; Clear has no background." : {
-
     },
     "Apps" : {
       "localizations" : {

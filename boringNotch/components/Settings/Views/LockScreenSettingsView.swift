@@ -10,6 +10,39 @@ import UniformTypeIdentifiers
 
 private let widgetDragType = UTType(exportedAs: "me.boringnotch.lock-screen-widget-drag")
 
+/// Named glass choices share one material and persist their requested variant.
+private enum SettingsWidgetTheme: CaseIterable {
+    case tintedGlass, liquidGlass, softGlass, frostedGlass, blur, solid, clear
+
+    var glassStyle: LiquidGlassStyle? {
+        switch self {
+        case .tintedGlass: .tinted
+        case .liquidGlass: .liquid
+        case .softGlass: .soft
+        default: nil
+        }
+    }
+
+    var material: LockScreenWidgetMaterial {
+        switch self {
+        case .tintedGlass, .liquidGlass, .softGlass: .liquidGlass
+        case .frostedGlass: .frostedGlass
+        case .blur: .blur
+        case .solid: .solid
+        case .clear: .clear
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .tintedGlass: "Tinted Glass"
+        case .liquidGlass: "Liquid Glass"
+        case .softGlass: "Soft Glass"
+        default: material.title
+        }
+    }
+}
+
 @MainActor
 struct LockScreenSettingsView: View {
     @Default(.lockScreenWidgetConfiguration) private var storedConfiguration
@@ -106,28 +139,32 @@ struct LockScreenSettingsView: View {
             }), supportsOpacity: true)
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    ForEach(LockScreenWidgetMaterial.allCases, id: \.self) { material in
+                    ForEach(SettingsWidgetTheme.allCases, id: \.self) { theme in
                         Button {
                             guard var appearance = editor.configuration?.requestedAppearance else { return }
-                            appearance.material = material
+                            appearance.material = theme.material
+                            if let style = theme.glassStyle { appearance.liquidGlassVariant = style.variant.rawValue }
                             editor.setAppearance(appearance)
                         } label: {
                             VStack(spacing: 4) {
                                 ZStack {
                                     Image(nsImage: LockScreenPreviewTemplate.image).resizable().scaledToFill()
-                                    appearanceSample(material)
+                                    appearanceSample(theme)
                                 }.frame(width: 88, height: 60).clipped()
-                                Text(material.title).font(.caption2)
+                                Text(theme.title).font(.caption2)
                             }
                             .padding(3)
                             .background(RoundedRectangle(cornerRadius: 6).stroke(
-                                editor.configuration?.requestedAppearance.material == material ? Color.accentColor : .clear, lineWidth: 2))
+                                editor.configuration?.requestedAppearance.material == theme.material &&
+                                    (theme.glassStyle == nil || theme.glassStyle?.variant.rawValue ==
+                                        (editor.configuration?.requestedAppearance.liquidGlassVariant ?? 11))
+                                    ? Color.accentColor : .clear, lineWidth: 2))
                         }.buttonStyle(.plain)
-                        .accessibilityLabel("Request \(material.title)")
+                        .accessibilityLabel("Request \(theme.title)")
                     }
                 }.padding(3)
             }
-            Text("Shared SwiftUI helper samples, not a promise of physical material rendering. Providers own their content and may override appearance requirements. Solid uses 95% tint alpha; Clear has no background.")
+            Text("Appearance is a persistent host request for previews and actual widgets. Providers may override it. Solid uses 95% tint alpha; Clear has no background.")
                 .font(.caption).foregroundStyle(.secondary)
             if let requested = editor.configuration?.requestedAppearance,
                editor.capabilities.resolve(requested).material != requested.material {
@@ -138,12 +175,14 @@ struct LockScreenSettingsView: View {
     }
 
     @ViewBuilder
-    private func appearanceSample(_ material: LockScreenWidgetMaterial) -> some View {
+    private func appearanceSample(_ theme: SettingsWidgetTheme) -> some View {
         let tint = editor.configuration?.requestedAppearance.tint ?? LockScreenWidgetAppearance.default.tint
-        let requested = LockScreenWidgetAppearance(material: material, tint: tint)
+        let requested = LockScreenWidgetAppearance(material: theme.material, tint: tint)
         if let appearance = try? editor.capabilities.resolve(requested).swiftUIAppearance() {
             WidgetAppearanceView(material: appearance.material, tint: appearance.tint,
-                                 shape: RoundedRectangle(cornerRadius: 10)) {
+                                 shape: RoundedRectangle(cornerRadius: 10),
+                                 liquidGlassVariant: theme.glassStyle?.variant ?? .defaultVariant,
+                                 liquidGlassCornerRadius: 10) {
                 Text("Aa").font(.headline).foregroundStyle(.white)
                     .frame(width: 64, height: 36)
             }
@@ -201,7 +240,7 @@ struct LockScreenSettingsView: View {
                                 SettingsWidgetGlassBackground(
                                     shape: RoundedRectangle(cornerRadius: 10),
                                     tint: addHovered ? Color.accentColor.opacity(0.2) : .white.opacity(0.12),
-                                    interactive: true)
+                                    cornerRadius: 10)
                             }
                             .contentShape(Rectangle())
                     }
@@ -248,7 +287,7 @@ struct LockScreenSettingsView: View {
                         .background {
                             SettingsWidgetGlassBackground(
                                 shape: RoundedRectangle(cornerRadius: 10),
-                                tint: .red.opacity(tilted ? 0.22 : 0.12))
+                                tint: .red.opacity(tilted ? 0.22 : 0.12), cornerRadius: 10)
                         }
                         .contentShape(Rectangle())
                         .accessibilityLabel("Trash")
@@ -289,7 +328,7 @@ struct LockScreenSettingsView: View {
         return ZStack {
             if let presentation = editor.snapshot(preview: true).placements.first(where: { $0.placement.identity == placement.identity })?.presentation,
                let mount = presentation.mountIdentity(in: registry, purpose: .preview) {
-                LockScreenWidgetContent(identity: mount, registry: registry)
+                SettingsWidgetPreview(identity: mount, registry: registry)
                     .scaleEffect(transform.scale)
                     .frame(width: size.width * transform.scale, height: size.height * transform.scale)
             } else {
@@ -423,7 +462,8 @@ struct LockScreenSettingsView: View {
         .background {
             SettingsWidgetGlassBackground(
                 shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                fallback: AnyShapeStyle(.ultraThinMaterial), tint: .white.opacity(0.04))
+                fallback: AnyShapeStyle(.ultraThinMaterial), tint: .white.opacity(0.04),
+                cornerRadius: 16)
         }
         // Remove the default sheet fill, not the native sheet/window boundary.
         .presentationBackground(.clear)
@@ -452,7 +492,7 @@ struct LockScreenSettingsView: View {
                             .background {
                                 SettingsWidgetGlassBackground(
                                     shape: Circle(), fallback: AnyShapeStyle(.regularMaterial),
-                                    interactive: !added && editor.configuration?.enabled == true)
+                                    cornerRadius: .infinity)
                             }
                             .contentShape(Circle())
                     }
@@ -476,7 +516,7 @@ struct LockScreenSettingsView: View {
             contentSize: .init(width: variant.width, height: variant.height),
             appearance: editor.capabilities.resolve(editor.previewAppearance))
         if let mount = registry.mountIdentity(for: identity, context: context) {
-            LockScreenWidgetContent(identity: mount, registry: registry)
+            SettingsWidgetPreview(identity: mount, registry: registry)
                 .scaleEffect(scale)
                 .frame(width: variant.width * scale, height: variant.height * scale)
         }
@@ -487,18 +527,31 @@ struct LockScreenSettingsView: View {
     }
 }
 
-/// Settings chrome only: never wrap the canvas or provider-owned native widget content.
+/// Passive provider-native preview at published dimensions, before either caller scales it.
+private struct SettingsWidgetPreview: View {
+    let identity: LockScreenWidgetMountID
+    let registry: LockScreenWidgetRegistry
+
+    var body: some View {
+        LockScreenWidgetContent(identity: identity, registry: registry)
+            .frame(width: identity.context.contentSize.width, height: identity.context.contentSize.height)
+            .clipped()
+            .allowsHitTesting(false)
+    }
+}
+
+/// Fixed Settings chrome only; never apply this to the canvas or widget content.
 private struct SettingsWidgetGlassBackground<S: Shape>: View {
     let shape: S
     var fallback = AnyShapeStyle(Color.clear)
     var tint: Color = .clear
-    var interactive = false
+    var cornerRadius: CGFloat = 12
 
     var body: some View {
         Group {
             if #available(macOS 26.0, *) {
-                shape.fill(.clear)
-                    .glassEffect(.clear.tint(tint).interactive(interactive), in: shape)
+                WidgetLiquidGlassBackground(tint: tint, variant: .v15, cornerRadius: cornerRadius)
+                    .clipShape(shape)
             } else {
                 shape.fill(fallback)
                     .overlay(shape.fill(tint))

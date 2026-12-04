@@ -314,16 +314,29 @@ const char *bn_extension_lock_screen_widgets_v1(void *instance);
  * requested alpha. "clear" means no background at all (no material or tint),
  * ignoring tint without fading or hiding widget content. Requested preferences
  * retain their tint/alpha when switching materials; effective values are derived.
- * Corner treatment is provider-owned.
+ * Optional liquidGlassVariant is an integer named preset: 5 (Tinted), 11 (Liquid),
+ * or 19 (Soft). Missing/null means effective 11; reject unsupported/wrong-type
+ * values, never clamp saved intent. Retain it across non-glass/fallback materials.
+ * Legacy encoding omits an unset key. Configuration stays version 1; older hosts
+ * may erase the optional field on resave. Corner treatment is provider-owned.
  * It is a snapshot: copy/decode during the factory call. No appearance update
  * callbacks or subscriptions are part of v1. Changed appearance context recreates
- * mounts through deliberate identity. Settings editing/debounce UI is deferred.
+ * mounts through deliberate identity, including variant-only changes. Settings
+ * uses the same native appearance context without a host glass wrapper.
  * A provider-side Swift helper constructs a composable background from this
  * data for .background {} or a ZStack. Helper use is optional; providers can
  * ignore appearance and supply their own styling. No SwiftUI value crosses the
  * C ABI, no host appearance accessor is required, and no mandatory host wrapper
  * is applied. The optional WidgetAppearance.swift source helper is compiled
  * into Swift providers; see docs/extensions.md for integration and mapping.
+ * Pass decoded appearance.effectiveLiquidGlassVariant to its liquidGlassVariant
+ * renderer argument to honor the host request. Generic renderer values 0...19
+ * and default 11 remain source-compatible, independent of wire presets 5/11/19.
+ * Old copied SDKs ignore the optional field: update the source and rebuild to
+ * consume it. Providers may still ignore appearance. The
+ * Atoll-derived Liquid renderer uses private variant/backdrop APIs with
+ * compatibility risks; missing class uses blur, missing setter retains default
+ * native glass. Other materials and pre-macOS 26 fallback remain unchanged.
  * In phase 3 the host resolves OS availability before supplying appearance,
  * falling back to "blur" when a requested glass treatment is unsupported.
  * Secure-window material behavior still requires physical verification;

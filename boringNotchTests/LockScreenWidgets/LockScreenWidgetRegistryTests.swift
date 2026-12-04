@@ -118,6 +118,25 @@ final class LockScreenWidgetRegistryTests: XCTestCase {
                           registry.mountIdentity(for: id, context: context(width: 220))?.generation)
     }
 
+    func testNamedGlassVariantOnlyChangesMountIdentityForBothPurposes() throws {
+        let registry = LockScreenWidgetRegistry(), provider = Provider()
+        registry.replace(providerID: id.providerID, snapshot: snapshot(), source: provider)
+        for purpose in [LockScreenWidgetContext.Purpose.preview, .lockScreen] {
+            let display = purpose == .lockScreen ? UUID().uuidString : nil
+            var appearance = LockScreenWidgetAppearance(material: .liquidGlass, tint: LockScreenWidgetAppearance.default.tint,
+                                                       liquidGlassVariant: 5)
+            let first = try XCTUnwrap(registry.mountIdentity(for: id,
+                context: context(display: display, purpose: purpose, appearance: appearance)))
+            let host = registry.mount(first)
+            appearance.liquidGlassVariant = 19
+            let second = try XCTUnwrap(registry.mountIdentity(for: id,
+                context: context(display: display, purpose: purpose, appearance: appearance)))
+            XCTAssertNotEqual(first, second)
+            XCTAssertEqual(first.generation, second.generation)
+            XCTAssertFalse(host.content === registry.mount(second).content)
+        }
+    }
+
     func testVariantReplacementRetiresOldMount() throws {
         let registry = LockScreenWidgetRegistry(), provider = Provider()
         registry.replace(providerID: id.providerID, snapshot: snapshot(), source: provider)

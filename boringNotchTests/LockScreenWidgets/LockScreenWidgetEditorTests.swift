@@ -70,6 +70,30 @@ final class LockScreenWidgetEditorTests: XCTestCase {
         XCTAssertTrue(editor.drop(token: token, center: center))
     }
 
+    func testNamedGlassChoicePersistsReloadsAndSurvivesNonGlassToggles() throws {
+        let storage = try EditorStorage()
+        let (editor, _, _) = fixture(storage: storage)
+        var appearance = try XCTUnwrap(editor.configuration).requestedAppearance
+        appearance.material = .liquidGlass
+        for variant in [5, 11, 19] {
+            appearance.liquidGlassVariant = variant
+            editor.setAppearance(appearance)
+            XCTAssertEqual(try storage.load().requestedAppearance, appearance)
+            for material in LockScreenWidgetMaterial.allCases {
+                appearance.material = material
+                editor.setAppearance(appearance)
+                editor.reload()
+                XCTAssertEqual(editor.configuration?.requestedAppearance, appearance)
+                XCTAssertEqual(try storage.load().requestedAppearance.liquidGlassVariant, variant)
+            }
+            appearance.material = .liquidGlass
+            editor.setAppearance(appearance)
+        }
+        let (reloaded, _, _) = fixture(storage: storage)
+        XCTAssertEqual(reloaded.configuration?.requestedAppearance, appearance)
+        XCTAssertGreaterThan(storage.writes, 3)
+    }
+
     func testPickerClickAddsExactCenterAndRejectsDuplicateOrOverlap() async throws {
         try await MainActor.run {
             let storage = try EditorStorage()

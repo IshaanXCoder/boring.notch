@@ -24,13 +24,33 @@ struct LockScreenWidgetTint: Codable, Hashable, Sendable {
 struct LockScreenWidgetAppearance: Codable, Hashable, Sendable {
     var material: LockScreenWidgetMaterial
     var tint: LockScreenWidgetTint
+    var liquidGlassVariant: Int? = nil
+
+    init(material: LockScreenWidgetMaterial, tint: LockScreenWidgetTint, liquidGlassVariant: Int? = nil) {
+        self.material = material
+        self.tint = tint
+        self.liquidGlassVariant = liquidGlassVariant
+    }
+
+    private enum CodingKeys: String, CodingKey { case material, tint, liquidGlassVariant }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        material = try values.decode(LockScreenWidgetMaterial.self, forKey: .material)
+        tint = try values.decode(LockScreenWidgetTint.self, forKey: .tint)
+        liquidGlassVariant = try values.decodeIfPresent(Int.self, forKey: .liquidGlassVariant)
+        guard isValid else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                debugDescription: "Appearance requires valid tint and a named glass variant (5, 11 or 19)"))
+        }
+    }
 
     // Neutral white follows Constants.swift's white slider-color default.
     // Zero tint alpha leaves the default blur untinted.
     static let `default` = Self(material: .blur,
                                 tint: LockScreenWidgetTint(red: 1, green: 1, blue: 1, alpha: 0))
 
-    var isValid: Bool { tint.isValid }
+    var isValid: Bool { tint.isValid && (liquidGlassVariant.map { [5, 11, 19].contains($0) } ?? true) }
 
     /// Source-SDK adapter; does not alter persisted or factory-context values.
     func swiftUIAppearance() throws -> WidgetAppearance {
@@ -43,7 +63,8 @@ struct LockScreenWidgetAppearance: Codable, Hashable, Sendable {
         case .clear: sdkMaterial = .clear
         }
         return try WidgetAppearance(material: sdkMaterial,
-                                    tint: .init(red: tint.red, green: tint.green, blue: tint.blue, alpha: tint.alpha))
+                                    tint: .init(red: tint.red, green: tint.green, blue: tint.blue, alpha: tint.alpha),
+                                    liquidGlassVariant: liquidGlassVariant)
     }
 
     /// Clear has no background at all, rather than a transparent material.

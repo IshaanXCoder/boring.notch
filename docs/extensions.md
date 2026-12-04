@@ -182,7 +182,7 @@ The Settings editor uses the same selected-display, geometry-policy, presentatio
 
 The host supplies resolved appearance preferences in the factory context's `appearance` object. Providers do not need to know whether those preferences originated from global or per-placement Settings. Preview and actual lock-screen requests use the same appearance schema.
 
-Appearance requires `material`, one of `"liquidGlass"`, `"frostedGlass"`, `"blur"`, `"solid"` or `"clear"`, and a `tint` object with `red`, `green`, `blue` and `alpha`. All four tint components remain required and must be finite numbers from 0 to 1; RGB components use sRGB. For glass and blur, alpha controls the background tint layer, not the material opacity or widget content opacity. Solid uses fixed effective tint alpha **0.95**, ignoring requested alpha, and no glass/blur layer. Clear supplies **no background** (neither material nor tint); it does not fade or hide widget content. Requested tint and alpha are retained when switching materials; effective tint is derived, not persisted. Corner treatment is entirely provider-owned.
+Appearance requires `material`, one of `"liquidGlass"`, `"frostedGlass"`, `"blur"`, `"solid"` or `"clear"`, and a `tint` object with `red`, `green`, `blue` and `alpha`. All four tint components remain required and must be finite numbers from 0 to 1; RGB components use sRGB. For glass and blur, alpha controls the background tint layer, not the material opacity or widget content opacity. Solid uses fixed effective tint alpha **0.95**, ignoring requested alpha, and no glass/blur layer. Clear supplies **no background** (neither material nor tint); it does not fade or hide widget content. Requested tint and alpha are retained when switching materials; effective tint is derived, not persisted. Appearance also accepts optional `liquidGlassVariant`: an integer named preset, **5** (Tinted Glass), **11** (Liquid Glass) or **19** (Soft Glass). Missing or null means effective **11**; unsupported values and wrong types are rejected, never clamped. This request persists even with a non-glass material or an availability fallback. Legacy encoding omits the key when unset. Configuration remains version 1 and the five material strings are unchanged; an older host ignores this optional field and can erase it when resaving configuration. Corner treatment remains provider-owned.
 
 | Material | Requested treatment |
 | --- | --- |
@@ -192,21 +192,21 @@ Appearance requires `material`, one of `"liquidGlass"`, `"frostedGlass"`, `"blur
 | `solid` | Tint-only background, fixed effective alpha 0.95; no glass/blur |
 | `clear` | No background; content remains unaffected |
 
-These values replace the earlier generic `"glass"` value. The shared helper maps Liquid Glass to public macOS 26 `.glassEffect(.clear.tint(...), in:)`, Frosted Glass to `.regularMaterial` plus tint, and Blur to `.thinMaterial` plus tint. Solid is tint-only at 0.95 alpha; Clear emits no background. Physical secure-window material verification remains manual.
+These values replace the earlier generic `"glass"` value. The shared helper maps Liquid Glass on macOS 26+ to an Atoll-derived custom system-glass bridge (default numeric variant **11**), not public SwiftUI `.glassEffect`. Frosted Glass remains `.regularMaterial` plus tint, and Blur remains `.thinMaterial` plus tint. Solid is tint-only at 0.95 alpha; Clear emits no background. Physical secure-window material verification remains manual.
 
-The provider constructs its complete widget UI. The optional `WidgetAppearanceView` constructor and `.widgetAppearance(material:tint:shape:)` modifier compose a passive, accessibility-hidden background behind arbitrary SwiftUI content. They do not clip, pad, recolor or change the opacity of foreground content. Compile the helper source into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance.
+The provider constructs its complete widget UI. The optional `WidgetAppearanceView` constructor and `.widgetAppearance(material:tint:shape:liquidGlassVariant:liquidGlassCornerRadius:)` modifier compose a passive, accessibility-hidden background behind arbitrary SwiftUI content. The last two arguments default to `.defaultVariant` (`.v11`) and `12` points, preserving existing source calls. They do not clip, pad, recolor or change the opacity of foreground content. Compile the helper source into the provider; no SwiftUI value crosses the C ABI and no additional host appearance accessor is required. Providers may ignore the helper and preferences and supply their own styling. There is no mandatory host wrapper or enforced visual compliance for actual widget mounts. Settings mounts provider-native previews with the same resolved appearance request as actual widgets; it does not wrap them in a host glass background or substitute a Clear context.
 
 Appearance is a snapshot for that factory request:
 
 - Copy/decode appearance data during the factory call, like the rest of the borrowed context.
 - Version 1 has no appearance subscriptions or update callbacks.
-- Settings debounces continuous appearance edits before recreating native previews; other context/identity changes deliberately remount. Secure presentation lifecycle remains deferred.
+- Settings debounces continuous appearance edits before recreating native previews; other context/identity changes deliberately remount. Named-variant changes are appearance-context changes and use those same remount rules.
 
-The Settings host resolves OS availability before supplying appearance: Liquid Glass requires macOS 26; frosted glass uses the already-available visual-effect material baseline. When a requested glass treatment is unsupported, it passes `"blur"` instead, preserving the requested preference. The helper also resolves unavailable Liquid Glass to Blur for standalone callers, retaining the input material/tint rather than mutating requested values. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
+The host resolves OS availability before supplying appearance: Liquid Glass requires macOS 26; frosted glass uses the already-available visual-effect material baseline. When a requested glass treatment is unsupported, it uses `"blur"` instead, preserving the requested preference. The helper also resolves unavailable Liquid Glass to Blur for standalone callers, retaining the input material/tint/named variant rather than mutating requested values. OS availability alone does not establish correct secure-window rendering; physical material verification remains phase-3 work.
 
 #### Using the source helper in a Swift plugin
 
-Copy `boringNotch/components/LockScreenWidgets/WidgetAppearance.swift` into your plugin sources (retain its license/attribution), then include it in your `swiftc` source list or Swift package target. It imports only Foundation and SwiftUI, supports a macOS 14 deployment target with the macOS 26 SDK, and needs no app module, host-linked library or new export. The host's synchronized Xcode group and focused package target compile the same file. `LockScreenWidgetAppearance.swift` contains the app-only adapter; do not copy that file into plugins.
+Copy `boringNotch/components/LockScreenWidgets/WidgetAppearance.swift` into your plugin sources (retain its license/attribution), then include it in your `swiftc` source list or Swift package target. It imports Foundation, SwiftUI, AppKit and ObjectiveC, supports a macOS 14 deployment target with the macOS 26+ SDK and Swift 6.2+ compiler (including main-actor-isolated teardown), and needs no app module, host-linked library, Defaults dependency, paired bridge file or new export. The same file contains the adapted Atoll bridge with its GPL/Atoll attribution; retain those notices when copying. The host's synchronized Xcode group and focused package target compile the same file. `LockScreenWidgetAppearance.swift` contains the app-only adapter; do not copy that file into plugins.
 
 Your existing decoded factory-context type can declare `let appearance: WidgetAppearance`. This small example decodes just that field; continue validating the full context, widget/variant and dimensions in your factory before constructing content:
 
@@ -224,18 +224,46 @@ func makeSample(contextData: Data) throws -> some View {
     return WidgetAppearanceView(
         material: context.appearance.material,
         tint: context.appearance.tint,
-        shape: RoundedRectangle(cornerRadius: 12)
+        shape: RoundedRectangle(cornerRadius: 12),
+        liquidGlassVariant: context.appearance.effectiveLiquidGlassVariant,
+        liquidGlassCornerRadius: 12
     ) {
         Text("Provider content").padding(16)
     }
     // Equivalent on any View:
     // content.widgetAppearance(material: context.appearance.material,
     //                          tint: context.appearance.tint,
-    //                          shape: Capsule())
+    //                          shape: Capsule(),
+    //                          liquidGlassVariant: context.appearance.effectiveLiquidGlassVariant,
+    //                          liquidGlassCornerRadius: .infinity)
 }
 ```
 
-`WidgetAppearance.Tint(red:green:blue:alpha:)` is public and throwing; both it and JSON decoding reject nonfinite or out-of-range RGBA. `WidgetAppearance.Material` accepts exactly the five documented strings. `resolved(liquidGlassAvailable:)`, `hasBackground` and `effectiveTint` expose pure background semantics without modifying requested values. The provider chooses the shape; no custom glass variants, KVC, host wrapping or subscriptions are involved. Availability does not promise secure-window optical compatibility.
+`WidgetAppearance.Tint(red:green:blue:alpha:)` is public and throwing; both it and JSON decoding reject nonfinite or out-of-range RGBA. `WidgetAppearance.Material` accepts exactly the five documented strings. `WidgetAppearance(material:tint:)` remains nonthrowing and leaves the optional variant unset. `WidgetAppearance(material:tint:liquidGlassVariant:)` is throwing and validates the optional integer using the same 5/11/19 rules as decoding. The immutable `liquidGlassVariant: Int?` retains the request; `effectiveLiquidGlassVariant: LiquidGlassVariant` supplies the typed renderer input (11 when absent). `resolved(liquidGlassAvailable:)`, `hasBackground` and `effectiveTint` expose pure background semantics without modifying requested values. Providers built with an older copied SDK ignore the optional field and continue rendering their previous default; copy the updated SDK, consume the effective variant as above, and rebuild to honor named host choices. Helper adoption and appearance compliance remain optional.
+
+#### Custom Liquid renderer inputs and risks
+
+`LiquidGlassStyle` provides meaningful source-only presets: `.tinted.variant == .v5` (**Tinted Glass**), `.liquid.variant == .v11` (**Liquid Glass**) and `.soft.variant == .v19` (**Soft Glass**). Pass `LiquidGlassStyle.liquid.variant` (or either other style) to the existing `liquidGlassVariant:` argument as shown above. All use the single shared renderer; these app-chosen names are not Apple optical guarantees or new wire material values. Omitting the renderer argument still uses **11** for source compatibility. To honor host selection, pass the decoded appearance's `effectiveLiquidGlassVariant`; hardcoded presets intentionally override that request.
+
+`LiquidGlassVariant` exposes `.v0` through `.v19`, `CaseIterable`, `Identifiable`, `Sendable`, `supportedRange`, `defaultVariant == .v11` and `clamped(_:)` (integer inputs outside 0...19 clamp to the endpoints). The values are Atoll's experimental range, not named or guaranteed Apple optical styles. Pass `liquidGlassVariant:` to either constructor or modifier; changing that argument and/or tint updates the existing native bridge within SwiftUI identity. The generic renderer API remains independent of the optional named appearance request: all 0...19 values remain available to providers, while persisted/wire `liquidGlassVariant` accepts only 5/11/19. No ABI service, subscription or numeric Settings slider is added. Host context changes still follow the existing remount rules; providers can update their own SwiftUI state independently.
+
+The bridge hosts only white at 0.04 opacity plus the supplied tint overlay. Foreground stays outside the AppKit glass hierarchy. A high requested tint alpha can obscure glass; it is not silently reduced or replaced with an opaque fixed frosted material. Set `liquidGlassCornerRadius:` to the rounded shape's radius; use `.infinity` for a circle/capsule (resolved to half the shorter dimension). The supplied SwiftUI shape clips only the background. Arbitrary shapes are clipped correctly, but the native optical contour remains a rounded rectangle; arbitrary-shape refraction is not promised. Existing calls default to a 12-point native radius.
+
+On macOS 26+, runtime lookup resolves `NSGlassEffectView`, using typed public `contentView`/`cornerRadius` properties. The **undocumented** `set_variant:` implementation selects the variant. Atoll-style backdrop configuration finds internal `CABackdropLayer` objects and uses **private KVC/KVO** for `windowServerAware = true` and `scale = 1.0`. Setup is coalesced on the main queue after attachment/layout/updates, with no detached/no-layer polling; observers and pending setup are removed on detachment/dismantle. Native hit-testing always returns nil; no foreground/input controller is wrapped or replaced.
+
+Fallbacks differ: pre-macOS 26 helper calls retain the existing `.thinMaterial` + tint Blur fallback; a missing runtime glass class on the custom path uses `NSVisualEffectView(.underWindowBackground)` with the hosted fill and outer clipping. A missing variant setter leaves **system-default native glass**, not blur. Lookup/selector guards do **not** make the bridge safe against changed method ABI, internal layer keys, Objective-C KVC exceptions or KVO behavior. This is unsupported private API with compatibility and distribution-review risk, not a fully guarded public renderer.
+
+Standalone source check (no app import or companion source):
+
+```sh
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swiftc -typecheck \
+  -target arm64-apple-macosx14.0 -module-name StandaloneWidgetPlugin \
+  boringNotch/components/LockScreenWidgets/WidgetAppearance.swift
+```
+
+Settings chrome (picker panel, add/Trash and picker +/check) uses the same bridge at fixed variant **15**, with its existing hover/red tints and outer shapes; it never covers the full editor canvas. Older Settings chrome keeps its original SwiftUI fallbacks.
+
+The Settings theme selector offers **Tinted Glass (5)**, **Liquid Glass (11)** and **Soft Glass (19)** alongside Frosted Glass, Blur, Solid and Clear; there is no separate numeric selector. All three named choices save `"liquidGlass"` plus their `liquidGlassVariant` through the editor, including glass-to-glass changes. Highlighting derives from the stored requested material and variant (default 11), not local state. Non-glass choices retain the saved variant. Each glass sample uses its explicit style. Arrangement and picker show passive provider-native content with the real resolved appearance context, at published dimensions before scaling; there is no host glass audition or Clear-context substitution. Presentation generation validation and existing appearance debounce/remount identity remain authoritative. The built-in Now Playing widget consumes the effective host variant with matching 24-point native/shape radii; optional providers can ignore or override the request. Fixed-15 Settings chrome is unchanged. Native sheet/window composition, backdrop content, contrast/accessibility settings and OS changes limit the optical result: neither compilation nor OS availability promises Atoll-identical optics or secure-window compatibility. Manually check persistence/reload, variant-triggered remounts, tint/contrast, drag pass-through and material fallbacks on target OS versions.
 
 ### Conceptual provider factory
 
