@@ -145,6 +145,7 @@ final class LockScreenWidgetEditor: ObservableObject {
         drag = Drag(token: token, placement: placement, original: original, generation: generation,
                     pointerOffset: moving ? pointerOffset : .zero)
         hover = nil
+        if moving { selection = identity }
         return token
     }
 

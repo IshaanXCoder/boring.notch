@@ -17,8 +17,11 @@ log stream --style compact --predicate 'eventMessage CONTAINS "[WidgetInput]"'
 ```
 
 1. Open Settings → Lock Screen and enable widgets. No screen locking is needed.
-2. Click a **placed canvas widget**, then drag it from an off-center point. Canvas
-   clicks should select; the native drag targets are only used for placed widgets.
+2. Drag a **placed canvas widget** directly from an off-center point, without a
+   separate click first. A successful editor move-drag start selects that placement
+   (replacing any other selection), so direct drag-to-Trash works. Failed starts
+   leave selection unchanged; canvas clicks still select. Native drag targets are
+   only used for placed widgets.
 3. Open the bottom-left **+** picker and click a variant's top-right **+**. It adds
    at the exact display center through the editor transaction, not native dragging.
    Already placed identities are disabled; rejected adds keep the sheet open with

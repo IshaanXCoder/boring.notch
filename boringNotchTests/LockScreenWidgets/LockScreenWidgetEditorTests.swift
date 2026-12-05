@@ -398,11 +398,86 @@ final class LockScreenWidgetEditorTests: XCTestCase {
         }
     }
 
+    func testDirectMoveDragSelectsSourceAndAsyncTrashPersistsWithoutPriorClick() async throws {
+        try await MainActor.run {
+            let other = LockScreenWidgetPlacement(providerID: "other", widgetID: "widget",
+                variantID: "small", center: .init(x: 0.85, y: 0.5))
+            for priorSelection in [nil, other.identity] as [LockScreenWidgetIdentity?] {
+                let placement = LockScreenWidgetPlacement(providerID: identity.providerID, widgetID: identity.widgetID,
+                    variantID: "small", center: center)
+                let storage = try EditorStorage(.init(enabled: true, placements: [placement, other]))
+                let (editor, _, _) = fixture(storage: storage)
+                editor.selection = priorSelection
+                let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+                XCTAssertEqual(editor.selection, identity)
+                XCTAssertEqual(storage.writes, 0, "Starting a move must only change selection")
+                XCTAssertTrue(editor.beginDrop(token: token))
+                editor.dragSessionEnded(token: token)
+                XCTAssertEqual(editor.activeToken, token)
+                editor.completeDrop(token: token,
+                    data: try JSONEncoder().encode(LockScreenWidgetDragPayload(token: token)), error: nil,
+                    center: center, trash: true)
+                XCTAssertEqual(try storage.load().placements, [other])
+                XCTAssertEqual(editor.configuration?.placements, [other])
+                XCTAssertEqual(storage.writes, 1)
+                XCTAssertNil(editor.selection)
+                XCTAssertNil(editor.activeToken)
+            }
+        }
+    }
+
+    func testFailedDragStartDoesNotChangeSelection() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, _, _) = fixture(storage: storage)
+            try add(editor)
+            let other = LockScreenWidgetIdentity(providerID: "other", widgetID: "widget")
+            for selection in [nil, identity] as [LockScreenWidgetIdentity?] {
+                editor.selection = selection
+                XCTAssertNil(editor.beginDrag(identity: identity, variantID: "large", moving: true))
+                XCTAssertEqual(editor.selection, selection)
+                XCTAssertNil(editor.beginDrag(identity: other, variantID: "small", moving: true))
+                XCTAssertEqual(editor.selection, selection)
+                XCTAssertNil(editor.beginDrag(identity: identity, variantID: "small", moving: false))
+                XCTAssertEqual(editor.selection, selection)
+                XCTAssertNil(editor.beginDrag(identity: other, variantID: "small", moving: false))
+                XCTAssertEqual(editor.selection, selection)
+                XCTAssertNil(editor.activeToken)
+            }
+            editor.setEnabled(false)
+            editor.selection = identity
+            XCTAssertNil(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+            XCTAssertEqual(editor.selection, identity)
+            XCTAssertEqual(storage.writes, 2)
+        }
+    }
+
+    func testPickerDragStartDoesNotChangeExistingSelection() async throws {
+        try await MainActor.run {
+            let storage = try EditorStorage()
+            let (editor, registry, provider) = fixture(storage: storage)
+            try add(editor)
+            let other = LockScreenWidgetIdentity(providerID: "other", widgetID: "widget")
+            registry.replace(providerID: other.providerID, snapshot: .init(lockScreenWidgets: [
+                .init(id: other.widgetID, title: "Other", variants: [
+                    .init(id: "small", title: "Small", width: 100, height: 80)
+                ])
+            ]), source: provider)
+            for selection in [nil, identity] as [LockScreenWidgetIdentity?] {
+                editor.selection = selection
+                let token = try XCTUnwrap(editor.beginDrag(identity: other, variantID: "small", moving: false))
+                XCTAssertEqual(editor.selection, selection)
+                editor.cancelDrag(token: token)
+            }
+            XCTAssertEqual(storage.writes, 1)
+        }
+    }
+
     func testAsyncTrashOnlyRemovesPlacementOnSuccessfulSelectedDrop() async throws {
         try await MainActor.run {
             // Settings derives its success feedback from this synchronous before/after
             // transition, never from accepting a drop or merely ending a native session.
-            for outcome in ["success", "payloadFailure", "unselected", "saveFailure", "cancelled", "superseded", "externalRemoval"] {
+            for outcome in ["success", "payloadFailure", "deselectedMidDrag", "saveFailure", "cancelled", "superseded", "externalRemoval"] {
                 let storage = try EditorStorage()
                 let (editor, _, _) = fixture(storage: storage)
                 try add(editor)
@@ -413,7 +488,7 @@ final class LockScreenWidgetEditorTests: XCTestCase {
                 XCTAssertEqual(editor.activeToken, token)
                 var newer: UUID?
                 switch outcome {
-                case "unselected": editor.selection = nil
+                case "deselectedMidDrag": editor.selection = nil
                 case "saveFailure": storage.failSave = true
                 case "cancelled": editor.dismiss()
                 case "superseded":
