@@ -19,10 +19,21 @@ protocol LockScreenWidgetSecureHost: AnyObject {
 /// Owns secure surfaces independently of desktop notch windows and Settings previews.
 @MainActor
 final class LockScreenWidgetSecurePresentationController {
-    private struct Mount {
+    private final class Mount {
+        let token = UUID()
         let identity: LockScreenWidgetMountID
         let container: LockScreenWidgetContainer
         let host: any LockScreenWidgetSecureHost
+        var waiting = true
+        var completingEntrance = false
+        var entrance: AnyCancellable?
+
+        init(identity: LockScreenWidgetMountID, container: LockScreenWidgetContainer,
+             host: any LockScreenWidgetSecureHost) {
+            self.identity = identity
+            self.container = container
+            self.host = host
+        }
     }
 
     private let registry: LockScreenWidgetRegistry
@@ -30,6 +41,7 @@ final class LockScreenWidgetSecurePresentationController {
     private let snapshot: () -> LockScreenWidgetPresentationSnapshot
     private let makeHost: () -> any LockScreenWidgetSecureHost
     private let reduceMotion: () -> Bool
+    private let scheduleEntrance: (TimeInterval, @escaping @MainActor () -> Void) -> AnyCancellable
     // Unique retirement tokens prevent stale completions from touching newer hosts.
     private var retiring: [UUID: Mount] = [:]
     private var subscriptions = Set<AnyCancellable>()
@@ -46,17 +58,24 @@ final class LockScreenWidgetSecurePresentationController {
     init(registry: LockScreenWidgetRegistry, center: LiveActivityCenter,
          snapshot: @escaping () -> LockScreenWidgetPresentationSnapshot,
          makeHost: @escaping () -> any LockScreenWidgetSecureHost,
-         reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
+         reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion },
+         scheduleEntrance: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> AnyCancellable = { delay, action in
+             let work = DispatchWorkItem { MainActor.assumeIsolated { action() } }
+             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+             return AnyCancellable { work.cancel() }
+         }) {
         self.registry = registry
         self.center = center
         self.snapshot = snapshot
         self.makeHost = makeHost
         self.reduceMotion = reduceMotion
+        self.scheduleEntrance = scheduleEntrance
     }
 
     deinit {
         MainActor.assumeIsolated {
             for mount in Array(mounts.values) + Array(retiring.values) {
+                mount.entrance?.cancel()
                 mount.host.disableInput()
                 mount.container.unmount()
                 mount.host.close()
@@ -116,13 +135,14 @@ final class LockScreenWidgetSecurePresentationController {
         let old = Array(mounts.values)
         mounts.removeAll()
         // Track and disable every host before invoking any transition callbacks.
-        let tokens = old.map { mount -> UUID in
+        let tokens = old.filter { !$0.waiting }.map { mount -> UUID in
             let token = UUID()
             retiring[token] = mount
             mount.host.disableInput()
             mount.container.authorizeMouseButtons(false)
             return token
         }
+        for mount in old where mount.waiting { close(mount) }
         for token in tokens {
             guard let mount = retiring[token] else { continue }
             mount.host.fadeOut(duration: 0.1) { [weak self] in
@@ -158,6 +178,9 @@ final class LockScreenWidgetSecurePresentationController {
     }
 
     private func close(_ mount: Mount) {
+        let entrance = mount.entrance
+        mount.entrance = nil
+        entrance?.cancel()
         mount.host.disableInput()
         mount.container.unmount()
         mount.host.close()
@@ -220,8 +243,7 @@ final class LockScreenWidgetSecurePresentationController {
         }
         for key in obsolete {
             guard let mount = mounts.removeValue(forKey: key) else { continue }
-            mount.container.unmount()
-            mount.host.close()
+            close(mount)
         }
         for (presentation, identity) in authorized {
             guard allowed else { return }
@@ -250,20 +272,71 @@ final class LockScreenWidgetSecurePresentationController {
                 continue
             }
             let host = makeHost()
-            mounts[presentation.identity] = Mount(identity: identity, container: container, host: host)
+            guard allowed, epoch == token else {
+                container.unmount()
+                host.close()
+                continue
+            }
+            let mount = Mount(identity: identity, container: container, host: host)
+            mounts[presentation.identity] = mount
+            container.authorizeMouseButtons(false)
+            host.disableInput()
             host.install(container)
             guard allowed, epoch == token, mounts[presentation.identity]?.container === container else { continue }
             // Attaching a native view to a window can also invoke provider code.
             guard let latest = snapshot().eligible.first(where: { $0.identity == presentation.identity }),
                   latest.mountIdentity(in: registry, purpose: .lockScreen) == identity else {
                 mounts.removeValue(forKey: presentation.identity)
-                container.unmount()
-                host.close()
+                close(mount)
                 continue
             }
             host.setFrame(latest.globalFrame)
-            host.show(duration: reduceMotion() ? 0 : 0.15)
+            if reduceMotion() {
+                finishEntrance(presentation.identity, token: mount.token, epoch: token)
+            } else {
+                let mountToken = mount.token
+                let cancellation = scheduleEntrance(0.25) { [weak self] in
+                    self?.finishEntrance(presentation.identity, token: mountToken, epoch: token)
+                }
+                // An injected scheduler may complete or withdraw synchronously.
+                if mounts[presentation.identity] === mount, mount.waiting {
+                    mount.entrance = cancellation
+                } else {
+                    cancellation.cancel()
+                }
+            }
         }
+    }
+
+    private func finishEntrance(_ key: LockScreenWidgetIdentity, token: UUID, epoch capturedEpoch: UUID) {
+        guard let mount = mounts[key], mount.token == token, mount.waiting, !mount.completingEntrance,
+              epoch == capturedEpoch else { return }
+        mount.completingEntrance = true
+        defer { mount.completingEntrance = false }
+        let entrance = mount.entrance
+        mount.entrance = nil
+        entrance?.cancel()
+        func currentPresentation() -> LockScreenWidgetResolvedPresentation? {
+            guard allowed, epoch == capturedEpoch, mounts[key] === mount, mount.waiting,
+                  let latest = snapshot().eligible.first(where: { $0.identity == key }),
+                  latest.mountIdentity(in: registry, purpose: .lockScreen) == mount.identity,
+                  mount.container.content != nil,
+                  allowed, epoch == capturedEpoch, mounts[key] === mount, mount.waiting else { return nil }
+            return latest
+        }
+        guard let latest = currentPresentation() else {
+            if mounts[key] === mount { mounts.removeValue(forKey: key); close(mount) }
+            return
+        }
+        mount.host.setFrame(latest.globalFrame)
+        // Frame/native callbacks can synchronously revoke or replace this mount.
+        guard currentPresentation() != nil else {
+            if mounts[key] === mount { mounts.removeValue(forKey: key); close(mount) }
+            return
+        }
+        mount.waiting = false // Consume before show can reenter.
+        mount.container.authorizeMouseButtons(mount.identity.allowsSecureMouseButtons)
+        mount.host.show(duration: reduceMotion() ? 0 : 0.15)
     }
 }
 
@@ -308,7 +381,7 @@ final class LockScreenWidgetPanelHost: LockScreenWidgetSecureHost {
 
     func install(_ container: LockScreenWidgetContainer) {
         guard !closed else { return }
-        panel.ignoresMouseEvents = !container.allowsSecureMouseButtons
+        panel.ignoresMouseEvents = true
         panel.contentViewController = container
     }
 
@@ -319,14 +392,17 @@ final class LockScreenWidgetPanelHost: LockScreenWidgetSecureHost {
 
     func show(duration: TimeInterval) {
         guard !closed else { return }
-        transition = UUID()
+        let token = UUID()
+        transition = token
+        panel.ignoresMouseEvents = !((panel.contentViewController as? LockScreenWidgetContainer)?.allowsSecureMouseButtons ?? false)
         panel.alphaValue = duration > 0 ? 0 : 1
         if !delegated {
-            SkyLightOperator.shared.delegateWindow(panel)
             delegated = true
+            SkyLightOperator.shared.delegateWindow(panel)
         }
+        guard !closed, transition == token else { return }
         panel.orderFrontRegardless()
-        guard duration > 0 else { return }
+        guard !closed, transition == token, duration > 0 else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             panel.animator().alphaValue = 1

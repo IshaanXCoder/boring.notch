@@ -488,17 +488,11 @@ struct LockScreenSettingsView: View {
                     } label: {
                         Image(systemName: added ? "checkmark" : "plus")
                             .font(.system(size: 16, weight: .medium))
-                            .frame(width: 44, height: 44)
-                            .background {
-                                SettingsWidgetGlassBackground(
-                                    shape: Circle(), fallback: AnyShapeStyle(.regularMaterial),
-                                    cornerRadius: .infinity)
-                            }
-                            .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SettingsWidgetPickerAddStyle(added: added))
                     .disabled(added || editor.configuration?.enabled != true)
                     .accessibilityLabel("\(added ? "Already added" : "Add") \(offering.descriptor.title), \(variant.title)")
+                    .accessibilityValue(added ? "Added" : "Not added")
                     .help(added ? "Already placed. Move it or change its variant in the arrangement." : "Add at the display center")
                     .padding(6)
                 }
@@ -524,6 +518,38 @@ struct LockScreenSettingsView: View {
 
     private func color(_ tint: LockScreenWidgetTint) -> Color {
         Color(.sRGB, red: tint.red, green: tint.green, blue: tint.blue, opacity: tint.alpha)
+    }
+}
+
+/// Match the canvas + highlight, keeping added widgets highlighted without disabled dimming.
+private struct SettingsWidgetPickerAddStyle: ButtonStyle {
+    let added: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let highlighted = added || (isEnabled && hovered)
+        configuration.label
+            .foregroundStyle(highlighted ? Color.accentColor : .white.opacity(0.9))
+            .frame(width: 44, height: 44)
+            .background {
+                SettingsWidgetGlassBackground(
+                    shape: Circle(), fallback: AnyShapeStyle(.regularMaterial),
+                    tint: highlighted ? Color.accentColor.opacity(0.2) : .white.opacity(0.12),
+                    cornerRadius: .infinity)
+            }
+            .contentShape(Circle())
+            .onHover { updateHover($0 && isEnabled) }
+            .onChange(of: isEnabled) { _, enabled in
+                if !enabled { updateHover(false) }
+            }
+            .onDisappear { updateHover(false) }
+    }
+
+    private func updateHover(_ hovering: Bool) {
+        guard hovering != hovered else { return }
+        hovered = hovering
+        if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
     }
 }
 

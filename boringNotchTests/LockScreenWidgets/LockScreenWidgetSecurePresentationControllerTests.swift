@@ -21,7 +21,7 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
             container.install(controller)
             host.install(container)
             let panel = try XCTUnwrap(container.view.window as? NSPanel)
-            XCTAssertEqual(panel.ignoresMouseEvents, !interactive)
+            XCTAssertTrue(panel.ignoresMouseEvents, "Installation stays passive until show")
             XCTAssertFalse(panel.canBecomeKey)
             XCTAssertFalse(panel.canBecomeMain)
             XCTAssertFalse(panel.isMovable)
@@ -63,13 +63,21 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
             self.container = container
             onInstall?()
         }
-        func setFrame(_ frame: CGRect) { frames.append(frame) }
+        var onFrame: (() -> Void)?
+        func setFrame(_ frame: CGRect) { frames.append(frame); onFrame?() }
         var showDuration: TimeInterval?
         var fadeDuration: TimeInterval?
         var inputDisabled = false
         var completion: (@MainActor () -> Void)?
         var closeCount = 0
-        func show(duration: TimeInterval) { shown = true; showDuration = duration }
+        var showCount = 0
+        var onShow: (() -> Void)?
+        func show(duration: TimeInterval) {
+            shown = true
+            showCount += 1
+            showDuration = duration
+            onShow?()
+        }
         func disableInput() { inputDisabled = true }
         func fadeOut(duration: TimeInterval, completion: @escaping @MainActor () -> Void) {
             fadeDuration = duration
@@ -85,13 +93,46 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
     }
 
     @MainActor
+    private final class EntranceScheduler {
+        final class Job {
+            let deadline: TimeInterval
+            let action: @MainActor () -> Void
+            var cancelled = false
+            var fired = false
+            init(deadline: TimeInterval, action: @escaping @MainActor () -> Void) {
+                self.deadline = deadline
+                self.action = action
+            }
+        }
+        var immediate = true // Existing lifecycle/fade tests explicitly skip the wait.
+        var now: TimeInterval = 0
+        var jobs: [Job] = []
+        var onSchedule: (() -> Void)?
+        func schedule(_ delay: TimeInterval, action: @escaping @MainActor () -> Void) -> AnyCancellable {
+            let job = Job(deadline: now + delay, action: action)
+            jobs.append(job)
+            onSchedule?()
+            if immediate { job.fired = true; action() }
+            return AnyCancellable { job.cancelled = true }
+        }
+        func advance(to time: TimeInterval) {
+            now = time
+            for job in jobs where !job.fired && !job.cancelled && job.deadline <= now {
+                job.fired = true
+                job.action()
+            }
+        }
+    }
+
+    @MainActor
     private final class Fixture {
         let registry = LockScreenWidgetRegistry()
         let center = LiveActivityCenter()
         let provider = Provider()
         let changes = PassthroughSubject<Void, Never>()
         let id = LockScreenWidgetIdentity(providerID: "test.provider", widgetID: "test")
-        let widgetIDs: [String]
+        var widgetIDs: [String]
+        var allowsMouseButtons = false
         var enabled = true
         var appearance = LockScreenWidgetAppearance.default
         var frame = CGRect(x: -1000, y: 200, width: 200, height: 80)
@@ -99,6 +140,7 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
         var hosts: [Host] = []
         var onInstall: (() -> Void)?
         var reduceMotion = false
+        let scheduler = EntranceScheduler()
         lazy var controller = LockScreenWidgetSecurePresentationController(
             registry: registry, center: center, snapshot: { [unowned self] in self.snapshot() },
             makeHost: { [unowned self] in
@@ -106,7 +148,8 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
                 host.onInstall = self.onInstall
                 self.hosts.append(host)
                 return host
-            }, reduceMotion: { [unowned self] in self.reduceMotion })
+            }, reduceMotion: { [unowned self] in self.reduceMotion },
+            scheduleEntrance: { [unowned self] in self.scheduler.schedule($0, action: $1) })
 
         init(widgetIDs: [String] = ["test"]) {
             self.widgetIDs = widgetIDs
@@ -117,7 +160,7 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
                 .init(id: $0, title: "Test", variants: [
                     .init(id: "small", title: "Small", width: 200, height: 80)
                 ])
-            }), source: provider)
+            }), source: provider, allowsSecureMouseButtons: allowsMouseButtons)
         }
         func snapshot() -> LockScreenWidgetPresentationSnapshot {
             .init(display: nil, placements: widgetIDs.map { widgetID in
@@ -138,6 +181,194 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
             center.updateSession(locked: true)
             controller.activateAfterDesktopCleanup()
         }
+    }
+
+    func testEntranceDeadlineIsStableAndUsesLatestFrameExactlyOnce() {
+        let f = Fixture()
+        f.scheduler.immediate = false
+        f.lock()
+        let host = f.hosts[0]
+        XCTAssertFalse(host.shown)
+        XCTAssertTrue(host.inputDisabled)
+        XCTAssertFalse(host.container?.allowsSecureMouseButtons ?? true)
+        f.scheduler.advance(to: 0.1)
+        f.controller.refresh()
+        f.frame.origin.x += 20
+        f.controller.refresh()
+        XCTAssertEqual(f.scheduler.jobs.count, 1)
+        XCTAssertEqual(f.provider.calls, 1)
+        f.scheduler.advance(to: 0.249)
+        XCTAssertFalse(host.shown)
+        f.frame.origin.y += 30 // No refresh: completion must fetch a fresh frame.
+        f.scheduler.advance(to: 0.25)
+        XCTAssertEqual(host.showCount, 1)
+        XCTAssertEqual(host.showDuration, 0.15)
+        XCTAssertEqual(host.frames.last, f.frame)
+        f.scheduler.jobs[0].action()
+        f.controller.refresh()
+        XCTAssertEqual(host.showCount, 1)
+        f.controller.stop()
+    }
+
+    func testPendingEntranceTerminalCancellationAndQueuedCallbacks() {
+        for gate in ["unlock", "publicationUnlock", "stop", "sleep", "inactive", "remove", "placement", "disabled", "display", "appearance"] {
+            let f = Fixture()
+            f.scheduler.immediate = false
+            f.lock()
+            let host = f.hosts[0]
+            let job = f.scheduler.jobs[0]
+            switch gate {
+            case "unlock": f.controller.withdrawBeforeDesktopRestore()
+            case "publicationUnlock": f.center.updateSession(locked: false)
+            case "stop": f.controller.stop()
+            case "sleep": f.center.updateSession(awake: false)
+            case "inactive": f.center.updateSession(active: false)
+            case "remove": f.registry.remove(providerID: f.id.providerID)
+            case "placement": f.widgetIDs = []; f.controller.refresh()
+            case "disabled": f.enabled = false; f.controller.refresh()
+            case "display": f.display = UUID().uuidString; f.controller.refresh()
+            default: f.appearance.liquidGlassVariant = 19; f.controller.refresh()
+            }
+            XCTAssertTrue(host.closed, gate)
+            XCTAssertTrue(job.cancelled, gate)
+            XCTAssertNil(host.fadeDuration, gate)
+            job.action() // Simulates an already queued callback ignoring cancellation.
+            XCTAssertFalse(host.shown, gate)
+            XCTAssertEqual(host.closeCount, 1, gate)
+            f.controller.stop()
+        }
+    }
+
+    func testCompletionRejectsConfigurationChangeBeforeQueuedRefresh() {
+        for change in ["disabled", "display", "appearance"] {
+            let f = Fixture()
+            f.scheduler.immediate = false
+            f.lock()
+            switch change {
+            case "disabled": f.enabled = false
+            case "display": f.display = UUID().uuidString
+            default: f.appearance.liquidGlassVariant = 19
+            }
+            f.changes.send() // Observation has not reconciled yet.
+            f.scheduler.jobs[0].action()
+            XCTAssertTrue(f.hosts[0].closed, change)
+            XCTAssertFalse(f.hosts[0].shown, change)
+            f.controller.stop()
+        }
+    }
+
+    func testSameIdentityReplacementCannotBeRevealedByOldCallback() {
+        let f = Fixture()
+        f.scheduler.immediate = false
+        f.lock()
+        let oldJob = f.scheduler.jobs[0]
+        f.scheduler.advance(to: 0.1)
+        f.enabled = false
+        f.controller.refresh()
+        f.enabled = true
+        f.controller.refresh()
+        XCTAssertEqual(f.hosts.count, 2)
+        oldJob.action()
+        XCTAssertFalse(f.hosts[1].shown)
+        f.scheduler.advance(to: 0.25)
+        XCTAssertFalse(f.hosts[1].shown)
+        f.scheduler.advance(to: 0.35)
+        XCTAssertEqual(f.hosts[1].showCount, 1)
+        XCTAssertFalse(f.hosts[0].shown)
+        f.controller.stop()
+    }
+
+    func testSchedulingAndShowCanReenterStopWithoutZombieHosts() {
+        let f = Fixture()
+        f.scheduler.immediate = false
+        f.scheduler.onSchedule = { f.controller.stop() }
+        f.lock()
+        XCTAssertTrue(f.scheduler.jobs[0].cancelled)
+        f.scheduler.jobs[0].action()
+        XCTAssertFalse(f.hosts[0].shown)
+        XCTAssertEqual(f.hosts[0].closeCount, 1)
+        f.scheduler.onSchedule = nil
+
+        let other = Fixture()
+        other.scheduler.immediate = false
+        other.lock()
+        other.hosts[0].onShow = { other.controller.stop() }
+        other.scheduler.advance(to: 0.25)
+        other.scheduler.jobs[0].action()
+        XCTAssertEqual(other.hosts[0].showCount, 1)
+        XCTAssertEqual(other.hosts[0].closeCount, 1)
+        other.hosts[0].onShow = nil
+    }
+
+    func testAuthorizedMouseButtonsStayDisabledUntilEntrance() {
+        let f = Fixture()
+        f.scheduler.immediate = false
+        f.allowsMouseButtons = true
+        f.publish()
+        f.lock()
+        let container = f.hosts[0].container
+        XCTAssertFalse(container?.allowsSecureMouseButtons ?? true)
+        f.controller.refresh()
+        XCTAssertFalse(container?.allowsSecureMouseButtons ?? true)
+        f.scheduler.advance(to: 0.25)
+        XCTAssertTrue(container?.allowsSecureMouseButtons ?? false)
+        f.controller.withdrawBeforeDesktopRestore()
+        XCTAssertFalse(container?.allowsSecureMouseButtons ?? true)
+        f.controller.stop()
+    }
+
+    func testProviderReplacementCancelsPendingEntranceSynchronously() {
+        let f = Fixture()
+        f.scheduler.immediate = false
+        f.lock()
+        let old = f.hosts[0]
+        let replacement = Provider()
+        f.registry.replace(providerID: f.id.providerID,
+            snapshot: .init(lockScreenWidgets: f.registry.offerings.map(\.descriptor)), source: replacement)
+        XCTAssertTrue(old.closed)
+        XCTAssertTrue(f.scheduler.jobs[0].cancelled)
+        f.controller.refresh()
+        f.scheduler.jobs[0].action()
+        XCTAssertFalse(old.shown)
+        XCTAssertFalse(f.hosts[1].shown)
+        f.scheduler.advance(to: 0.25)
+        XCTAssertEqual(f.hosts[1].showCount, 1)
+        f.controller.stop()
+    }
+
+    func testCompletionReentrancyAndFrameRevocationCannotRevealHost() {
+        for revoke in [false, true] {
+            let f = Fixture()
+            f.scheduler.immediate = false
+            f.lock()
+            let job = f.scheduler.jobs[0]
+            f.hosts[0].onFrame = {
+                job.action() // Reentrant fake completion must not recurse or double-show.
+                if revoke { f.registry.remove(providerID: f.id.providerID) }
+            }
+            f.scheduler.advance(to: 0.25)
+            XCTAssertEqual(f.hosts[0].showCount, revoke ? 0 : 1)
+            if revoke { XCTAssertTrue(f.hosts[0].closed) }
+            f.hosts[0].onFrame = nil
+            f.controller.stop()
+        }
+    }
+
+    func testPendingDestructionCancelsEntrance() {
+        let f = Fixture()
+        f.scheduler.immediate = false
+        var controller: LockScreenWidgetSecurePresentationController? = .init(
+            registry: f.registry, center: f.center, snapshot: { f.snapshot() },
+            makeHost: { let host = Host(); f.hosts.append(host); return host },
+            reduceMotion: { false }, scheduleEntrance: { f.scheduler.schedule($0, action: $1) })
+        controller?.start()
+        f.center.updateSession(locked: true)
+        controller?.activateAfterDesktopCleanup()
+        controller = nil
+        XCTAssertTrue(f.scheduler.jobs[0].cancelled)
+        f.scheduler.jobs[0].action()
+        XCTAssertTrue(f.hosts[0].closed)
+        XCTAssertFalse(f.hosts[0].shown)
     }
 
     func testExplicitLockActivationAndUnlockRestoreBoundary() {
@@ -206,7 +437,9 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
     func testReduceMotionBypassesBothTransitions() {
         let f = Fixture()
         f.reduceMotion = true
+        f.scheduler.immediate = false
         f.lock()
+        XCTAssertTrue(f.scheduler.jobs.isEmpty)
         XCTAssertEqual(f.hosts[0].showDuration, 0)
         f.controller.withdrawBeforeDesktopRestore()
         XCTAssertTrue(f.hosts[0].closed)
@@ -221,7 +454,7 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
         var controller: LockScreenWidgetSecurePresentationController? = .init(
             registry: f.registry, center: f.center, snapshot: { f.snapshot() },
             makeHost: { let host = Host(); f.hosts.append(host); return host },
-            reduceMotion: { false })
+            reduceMotion: { false }, scheduleEntrance: { _, action in action(); return AnyCancellable {} })
         controller?.start()
         f.center.updateSession(locked: true)
         controller?.activateAfterDesktopCleanup()
@@ -428,6 +661,7 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
         f.controller.refresh()
         XCTAssertEqual(f.provider.calls, 1)
         XCTAssertTrue(f.hosts.isEmpty, "NULL must not create, install or show a secure host")
+        XCTAssertTrue(f.scheduler.jobs.isEmpty, "NULL must not schedule an entrance")
         f.provider.onCreate = nil
         f.controller.stop()
     }
