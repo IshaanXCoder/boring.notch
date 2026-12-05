@@ -13,13 +13,16 @@ protocol NowPlayingLockScreenWidgetModel: ObservableObject {
     var isPlaying: Bool { get }
     var isPlayerIdle: Bool { get }
     var songDuration: TimeInterval { get }
+    var playbackRate: Double { get }
+    var timestampDate: Date { get }
+    func seek(to time: Double)
     func estimatedPlaybackPosition(at date: Date) -> TimeInterval
     func playPause()
     func previousTrack()
     func nextTrack()
 }
 
-/// Display-only values. Never writes back to the player or offers seeking.
+/// Finite display values and bounds; never writes back to the player.
 struct NowPlayingLockScreenWidgetProgress {
     let duration: TimeInterval
     let elapsed: TimeInterval
@@ -32,14 +35,7 @@ struct NowPlayingLockScreenWidgetProgress {
     }
 
     static func time(_ seconds: TimeInterval) -> String {
-        guard seconds.isFinite, seconds > 0 else { return "0:00" }
-        let whole = floor(seconds)
-        let minutes = Int((whole / 60).truncatingRemainder(dividingBy: 60))
-        let remainder = Int(whole.truncatingRemainder(dividingBy: 60))
-        if whole >= 3600 {
-            return String(format: "%.0f:%02d:%02d", floor(whole / 3600), minutes, remainder)
-        }
-        return String(format: "%d:%02d", minutes, remainder)
+        MusicSliderSynchronization.time(seconds)
     }
 }
 
@@ -93,6 +89,16 @@ struct NowPlayingLockScreenWidgetView<Model: NowPlayingLockScreenWidgetModel>: V
     @ObservedObject var music: Model
     let appearance: WidgetAppearance
     let interactive: Bool
+    @State private var sliderValue: Double = 0
+    @State private var dragging = false
+    @State private var lastDragged: Date = .distantPast
+
+    var canSeek: Bool { interactive && hasPlayback && music.songDuration.isFinite && music.songDuration > 0 }
+
+    func seek(to value: Double) {
+        guard canSeek, value.isFinite else { return }
+        music.seek(to: min(max(value, 0), music.songDuration))
+    }
 
     var hasPlayback: Bool { music.isPlaying || !music.isPlayerIdle }
     var title: String { hasPlayback ? nonempty(music.songTitle, fallback: "Unknown Title") : "Not Playing" }
@@ -133,26 +139,20 @@ struct NowPlayingLockScreenWidgetView<Model: NowPlayingLockScreenWidgetModel>: V
                 Text(artist).font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
                     .lineLimit(1).padding(.top, 3)
                 Spacer(minLength: 10)
-                TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                    let value = progress(at: timeline.date)
-                    VStack(spacing: 5) {
-                        GeometryReader { geometry in
-                            Capsule().fill(.white.opacity(0.25))
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(.white.opacity(0.9))
-                                        .frame(width: geometry.size.width * value.fraction)
-                                }
-                        }
-                        .frame(height: 4)
-                        .accessibilityHidden(true)
-                        HStack {
-                            Text(NowPlayingLockScreenWidgetProgress.time(value.elapsed))
-                            Spacer()
-                            Text(NowPlayingLockScreenWidgetProgress.time(value.duration))
-                        }
-                        .font(.system(size: 10, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.75))
-                    }
+                MusicPlaybackTimeline(playbackRate: music.playbackRate) { date in
+                    let duration = progress(at: date).duration
+                    MusicPlaybackSlider(
+                        sliderValue: duration > 0 ? $sliderValue : .constant(0),
+                        duration: duration,
+                        lastDragged: $lastDragged, dragging: $dragging,
+                        currentDate: date, timestampDate: music.timestampDate,
+                        estimatedPosition: { progress(at: $0).elapsed },
+                        color: .white.opacity(0.9), timeLabelColor: .white.opacity(0.75),
+                        labelFont: .system(size: 10, weight: .medium).monospacedDigit(),
+                        spacing: 5, onValueChange: { seek(to: $0) })
+                        .disabled(!canSeek)
+                        .focusable(false)
+                        .accessibilityLabel("Playback position")
                 }
                 HStack {
                     transport("backward.fill", label: "Previous track", action: .previous)
@@ -174,6 +174,9 @@ struct NowPlayingLockScreenWidgetView<Model: NowPlayingLockScreenWidgetModel>: V
                           liquidGlassVariant: appearance.effectiveLiquidGlassVariant,
                           liquidGlassCornerRadius: 24)
         .clipShape(RoundedRectangle(cornerRadius: 24))
+        .onChange(of: canSeek) {
+            if !canSeek { dragging = false }
+        }
     }
 
     private func transport(_ symbol: String, label: String, action: Transport) -> some View {

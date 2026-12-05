@@ -333,19 +333,6 @@ struct MusicControlSlotButton: View {
     }
 }
 
-struct MusicPlaybackTimeline<Content: View>: View {
-    let playbackRate: Double
-    @ViewBuilder let content: (Date) -> Content
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: playbackRate > 0 ? musicPlaybackTickInterval : nil)) { context in
-            content(context.date)
-        }
-    }
-}
-
-private let musicPlaybackTickInterval: TimeInterval = 0.2
-
 struct FavoriteControlButton: View {
     @ObservedObject var musicManager = MusicManager.shared
 
@@ -621,36 +608,17 @@ struct MusicSliderView: View {
     }
 
     var body: some View {
-        VStack {
-            sliderCore
-                .frame(height: sliderFrameHeight, alignment: .center)
-
-            HStack {
-                Text(timeString(from: sliderValue))
-                Spacer()
-                Text(trailingTimeText)
-            }
-            .fontWeight(.medium)
-            .foregroundColor(timeLabelColor)
-            .font(.caption)
-        }
-        .onChange(of: currentDate) {
-           guard !dragging, timestampDate.timeIntervalSince(lastDragged) > -1 else { return }
-            sliderValue = MusicManager.shared.estimatedPlaybackPosition(at: currentDate)
-        }
-    }
-
-    private var sliderCore: some View {
-        CustomSlider(
-            value: $sliderValue,
-            range: 0...duration,
+        MusicPlaybackSlider(
+            sliderValue: $sliderValue, duration: duration,
+            lastDragged: $lastDragged, dragging: $dragging,
+            currentDate: currentDate, timestampDate: timestampDate,
+            estimatedPosition: { MusicManager.shared.estimatedPlaybackPosition(at: $0) },
             color: Defaults[.sliderColor] == SliderColorEnum.albumArt
                 ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.8)
                 : Defaults[.sliderColor] == SliderColorEnum.accent ? .effectiveAccent : .white,
-            dragging: $dragging,
-            lastDragged: $lastDragged,
-            onValueChange: onValueChange
-        )
+            timeLabelColor: timeLabelColor,
+            trailingRemaining: trailingLabel == .remaining,
+            onValueChange: onValueChange)
     }
 
     private var timeLabelColor: Color {
@@ -658,81 +626,4 @@ struct MusicSliderView: View {
             ? Color(nsColor: color).ensureMinimumBrightness(factor: 0.6) : .gray
     }
 
-    private var trailingTimeText: String {
-        switch trailingLabel {
-        case .duration:
-            return timeString(from: duration)
-        case .remaining:
-            return "-" + timeString(from: max(duration - sliderValue, 0))
-        }
-    }
-
-    private var sliderFrameHeight: CGFloat {
-        10
-    }
-
-    func timeString(from seconds: Double) -> String {
-        guard seconds.isFinite else { return "--:--" }
-        let totalMinutes = Int(seconds) / 60
-        let remainingSeconds = Int(seconds) % 60
-        let hours = totalMinutes / 60
-        let minutes = totalMinutes % 60
-
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, remainingSeconds)
-        } else {
-            return String(format: "%d:%02d", minutes, remainingSeconds)
-        }
-    }
-}
-
-struct CustomSlider: View {
-    @Binding var value: Double
-    var range: ClosedRange<Double>
-    var color: Color = .white
-    @Binding var dragging: Bool
-    @Binding var lastDragged: Date
-    var onValueChange: ((Double) -> Void)?
-    var onDragChange: ((Double) -> Void)?
-
-    var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let height = CGFloat(dragging ? 9 : 5)
-            let rangeSpan = range.upperBound - range.lowerBound
-
-            let progress = rangeSpan == .zero ? 0 : (value - range.lowerBound) / rangeSpan
-            let filledTrackWidth = min(max(progress, 0), 1) * width
-
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(.gray.opacity(0.3))
-                    .frame(height: height)
-
-                Rectangle()
-                    .fill(color)
-                    .frame(width: filledTrackWidth, height: height)
-            }
-            .cornerRadius(height / 2)
-            .frame(height: 10)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { gesture in
-                        withAnimation {
-                            dragging = true
-                        }
-                        let newValue = range.lowerBound + Double(gesture.location.x / width) * rangeSpan
-                        value = min(max(newValue, range.lowerBound), range.upperBound)
-                        onDragChange?(value)
-                    }
-                    .onEnded { _ in
-                        onValueChange?(value)
-                        dragging = false
-                        lastDragged = Date()
-                    }
-            )
-            .animation(.spring(response: 0.35, dampingFraction: 0.7), value: dragging)
-        }
-    }
 }

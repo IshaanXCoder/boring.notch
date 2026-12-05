@@ -17,7 +17,11 @@ final class NowPlayingLockScreenWidgetTests: XCTestCase {
         @Published var isPlayerIdle = false
         var songDuration: TimeInterval = 200
         var elapsed: TimeInterval = 50
+        var playbackRate: Double = 1
+        var timestampDate = Date(timeIntervalSince1970: 100)
+        var seeks: [Double] = []
         var actions: [String] = []
+        func seek(to time: Double) { seeks.append(time) }
         func estimatedPlaybackPosition(at date: Date) -> TimeInterval { elapsed }
         func playPause() { actions.append("playPause") }
         func previousTrack() { actions.append("previous") }
@@ -96,6 +100,107 @@ final class NowPlayingLockScreenWidgetTests: XCTestCase {
         XCTAssertEqual(secure.artist, "")
         XCTAssertEqual(secure.progress(at: .now).elapsed, 0)
         XCTAssertEqual(secure.progress(at: .now).duration, 0)
+    }
+
+    func testSeekDispatchIsSecureOnlyFiniteBoundedAndDoesNotOwnPlayerTimeline() throws {
+        let music = Music()
+        let appearance = try LockScreenWidgetAppearance.default.swiftUIAppearance()
+        let secure = NowPlayingLockScreenWidgetView(music: music, appearance: appearance, interactive: true)
+        let preview = NowPlayingLockScreenWidgetView(music: music, appearance: appearance, interactive: false)
+        let timestamp = music.timestampDate
+        preview.seek(to: 100)
+        XCTAssertTrue(music.seeks.isEmpty)
+        secure.seek(to: 100)
+        secure.seek(to: -10)
+        secure.seek(to: 300)
+        for value in [Double.nan, .infinity, -.infinity] { secure.seek(to: value) }
+        XCTAssertEqual(music.seeks, [100, 0, 200])
+        XCTAssertEqual(music.elapsed, 50)
+        XCTAssertEqual(music.timestampDate, timestamp)
+        XCTAssertEqual(music.actions, [])
+        for duration in [Double(0), -1, .nan, .infinity, -.infinity] {
+            music.songDuration = duration
+            XCTAssertFalse(secure.canSeek)
+            secure.seek(to: 10)
+        }
+        music.songDuration = 200
+        music.isPlaying = false
+        music.isPlayerIdle = true
+        XCTAssertFalse(secure.canSeek)
+        secure.seek(to: 10)
+        XCTAssertEqual(music.seeks, [100, 0, 200])
+        music.isPlayerIdle = false
+        XCTAssertTrue(secure.canSeek) // Paused tracks still seek.
+    }
+
+    func testSharedSliderClickAndDragMappingHasSafeFiniteBounds() {
+        XCTAssertEqual(CustomSlider.mappedValue(x: 25, width: 100, range: 0...200), 50)
+        XCTAssertEqual(CustomSlider.mappedValue(x: -20, width: 100, range: 0...200), 0)
+        XCTAssertEqual(CustomSlider.mappedValue(x: 120, width: 100, range: 0...200), 200)
+        XCTAssertEqual(CustomSlider.mappedValue(x: 50, width: 100, range: 10...30), 20)
+        for width in [Double(0), -1, .nan, .infinity] {
+            XCTAssertNil(CustomSlider.mappedValue(x: 25, width: width, range: 0...200))
+        }
+        XCTAssertNil(CustomSlider.mappedValue(x: .nan, width: 100, range: 0...200))
+        XCTAssertNil(CustomSlider.mappedValue(x: 10, width: 100, range: 0...0))
+        XCTAssertNil(CustomSlider.mappedValue(x: 10, width: 100, range: 0...Double.infinity))
+    }
+
+    func testSharedSliderCommitsOnceCancelsOnTeardownAndResumesFromPlayerReports() throws {
+        let music = Music()
+        let secure = NowPlayingLockScreenWidgetView(music: music,
+            appearance: try LockScreenWidgetAppearance.default.swiftUIAppearance(), interactive: true)
+        var value = 80.0
+        var dragging = true
+        var lastDragged = Date.distantPast
+        let valueBinding = Binding(get: { value }, set: { value = $0 })
+        let draggingBinding = Binding(get: { dragging }, set: { dragging = $0 })
+        let dateBinding = Binding(get: { lastDragged }, set: { lastDragged = $0 })
+        let slider = CustomSlider(value: valueBinding, range: 0...200,
+            dragging: draggingBinding, lastDragged: dateBinding,
+            onValueChange: { secure.seek(to: $0) })
+        let completion = music.timestampDate.addingTimeInterval(2)
+        func timeline() -> MusicPlaybackSlider {
+            MusicPlaybackSlider(sliderValue: valueBinding, duration: 200,
+                lastDragged: dateBinding, dragging: draggingBinding,
+                currentDate: completion, timestampDate: music.timestampDate,
+                estimatedPosition: { music.estimatedPlaybackPosition(at: $0) },
+                color: .white, timeLabelColor: .gray, onValueChange: { secure.seek(to: $0) })
+        }
+        timeline().synchronizePosition()
+        XCTAssertEqual(value, 80) // No tick steals the value during a drag.
+        slider.finishDrag(at: completion)
+        slider.finishDrag(at: completion)
+        XCTAssertEqual(music.seeks, [80])
+        XCTAssertFalse(dragging)
+        XCTAssertEqual(lastDragged, completion)
+        timeline().synchronizePosition()
+        XCTAssertEqual(value, 80) // Old report cannot undo the user's seek.
+        music.timestampDate = completion
+        music.elapsed = 81
+        timeline().synchronizePosition()
+        XCTAssertEqual(value, 81) // Fresh report resumes shared estimation.
+        dragging = true
+        slider.cancelDrag()
+        slider.finishDrag(at: completion.addingTimeInterval(10))
+        XCTAssertEqual(music.seeks, [80])
+        XCTAssertEqual(lastDragged, completion)
+    }
+
+    func testSharedSliderRetainsNotchDragTimestampSynchronization() {
+        let dragged = Date(timeIntervalSince1970: 100)
+        func accepts(_ offset: Double, dragging: Bool = false) -> Bool {
+            MusicSliderSynchronization.acceptsUpdate(dragging: dragging,
+                timestamp: dragged.addingTimeInterval(offset), lastDragged: dragged)
+        }
+        XCTAssertFalse(accepts(10, dragging: true))
+        XCTAssertFalse(accepts(-2))
+        XCTAssertFalse(accepts(-1))
+        XCTAssertTrue(accepts(-0.9)) // Preserve the working notch's one-second tolerance.
+        XCTAssertTrue(accepts(0))
+        XCTAssertTrue(accepts(1))
+        XCTAssertTrue(MusicSliderSynchronization.acceptsUpdate(dragging: false,
+            timestamp: dragged, lastDragged: .distantPast))
     }
 
     func testInvalidProgressClampsOnlyDisplayAndFormatsHours() {
