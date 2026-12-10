@@ -138,13 +138,9 @@ final class LockScreenWidgetEditorTests: XCTestCase {
                 let editor = LockScreenWidgetEditor(registry: registry, display: { display },
                     load: { try storage.load() }, save: { try storage.save($0) })
                 let error = LockScreenWidgetPicker.add(identity: identity, variantID: "standard", editor: editor)
-                if height >= 600 {
-                    XCTAssertNil(error, "320 × 112 must fit the center on a 1440 × \(height) display")
-                    XCTAssertEqual(try storage.load().placements.first?.center, .init(x: 0.5, y: 0.5))
-                } else {
-                    XCTAssertTrue(error?.contains("Overlaps predicted authentication area") == true)
-                    XCTAssertEqual(storage.writes, 0)
-                }
+                XCTAssertNil(error, "320 × 112 must fit the center on a 1440 × \(height) display")
+                XCTAssertEqual(try storage.load().placements.first?.center, .init(x: 0.5, y: 0.5))
+                XCTAssertEqual(storage.writes, 1)
                 XCTAssertNil(editor.activeToken)
             }
             let storage = try EditorStorage()
@@ -185,9 +181,9 @@ final class LockScreenWidgetEditorTests: XCTestCase {
         try await MainActor.run {
             // Left/bottom inset and clock edge: exact touching is valid, crossing is not.
             let cases: [(LockScreenWidgetCenter, Bool)] = [
-                (.init(x: 0.085, y: 0.5), true), (.init(x: 0.084, y: 0.5), false),
-                (.init(x: 0.15, y: 0.15), true), (.init(x: 0.15, y: 0.149), false),
-                (.init(x: 0.5, y: 0.62), true), (.init(x: 0.5, y: 0.621), false)
+                (.init(x: 0.0745, y: 0.5), true), (.init(x: 0.0735, y: 0.5), false),
+                (.init(x: 0.15, y: 0.117), true), (.init(x: 0.15, y: 0.116), false),
+                (.init(x: 0.5, y: 0.659), true), (.init(x: 0.5, y: 0.660), false)
             ]
             for scale in [0.25, 0.5, 1.5] {
                 for (target, valid) in cases {

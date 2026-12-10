@@ -15,9 +15,9 @@ struct LockScreenWidgetGeometryPolicy {
     let predictedAuthentication: CGRect
     let gapFraction: Double
 
-    static let provisional = Self(horizontalInset: 0.035, topInset: 0.14, bottomInset: 0.11,
-                                  predictedClock: CGRect(x: 0.25, y: 0.08, width: 0.5, height: 0.26),
-                                  predictedAuthentication: CGRect(x: 0.3, y: 0.62, width: 0.4, height: 0.34),
+    static let provisional = Self(horizontalInset: 0.0245, topInset: 0.098, bottomInset: 0.077,
+                                  predictedClock: CGRect(x: 0.325, y: 0.119, width: 0.35, height: 0.182),
+                                  predictedAuthentication: CGRect(x: 0.36, y: 0.671, width: 0.28, height: 0.238),
                                   gapFraction: 0.015)
 
     func allowedFrame(on display: LockScreenWidgetDisplay) -> CGRect {

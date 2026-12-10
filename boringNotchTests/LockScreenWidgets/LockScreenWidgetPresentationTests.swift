@@ -82,16 +82,21 @@ final class LockScreenWidgetPresentationTests: XCTestCase {
 
     func testProvisionalGuidesTouchingAndGapEndpoints() {
         let screen = display(frame: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        XCTAssertEqual(policy.allowedFrame(on: screen), CGRect(x: 35, y: 110, width: 930, height: 750))
+        XCTAssertEqual(policy.allowedFrame(on: screen), CGRect(x: 24.5, y: 77, width: 951, height: 825))
         let exclusions = policy.predictedExclusions(on: screen)
-        XCTAssertEqual(exclusions[0].minX, 250)
-        XCTAssertEqual(exclusions[0].maxY, 920, accuracy: 0.000001)
-        XCTAssertEqual(exclusions[1].minY, 40, accuracy: 0.000001)
+        XCTAssertEqual(exclusions[0].minX, 325)
+        XCTAssertEqual(exclusions[0].minY, 699, accuracy: 0.000001)
+        XCTAssertEqual(exclusions[0].width, 350)
+        XCTAssertEqual(exclusions[0].maxY, 881, accuracy: 0.000001)
+        XCTAssertEqual(exclusions[1].minX, 360)
+        XCTAssertEqual(exclusions[1].minY, 91, accuracy: 0.000001)
+        XCTAssertEqual(exclusions[1].width, 280)
+        XCTAssertEqual(exclusions[1].maxY, 329, accuracy: 0.000001)
         XCTAssertEqual(policy.gap(on: screen), 15)
-        let boundary = CGRect(x: 35, y: 400, width: 100, height: 80)
-        for rect in [boundary, CGRect(x: 865, y: 400, width: 100, height: 80),
-                     CGRect(x: 100, y: 110, width: 100, height: 80),
-                     CGRect(x: 100, y: 780, width: 100, height: 80)] {
+        let boundary = CGRect(x: 24.5, y: 400, width: 100, height: 80)
+        for rect in [boundary, CGRect(x: 875.5, y: 400, width: 100, height: 80),
+                     CGRect(x: 100, y: 77, width: 100, height: 80),
+                     CGRect(x: 100, y: 822, width: 100, height: 80)] {
             XCTAssertTrue(LockScreenWidgetGeometry.reasons(for: rect, on: screen, policy: policy).isEmpty)
         }
         XCTAssertEqual(policy.gap(on: display(frame: CGRect(x: 0, y: 0, width: 1000, height: 600))), 9)
@@ -149,27 +154,28 @@ final class LockScreenWidgetPresentationTests: XCTestCase {
             let exclusions = policy.predictedExclusions(on: screen)
             // Each delta points from an exactly allowed endpoint into forbidden space.
             var cases: [(CGRect, Double, Double, LockScreenWidgetResolutionReason)] = [
-                (CGRect(x: allowed.minX, y: origin.y + 500, width: 100, height: 80), -1, 0, .outOfBounds),
-                (CGRect(x: allowed.maxX - 100, y: origin.y + 500, width: 100, height: 80), 1, 0, .outOfBounds),
-                (CGRect(x: origin.x + 200, y: allowed.minY, width: 100, height: 80), 0, -1, .outOfBounds),
-                (CGRect(x: origin.x + 200, y: allowed.maxY - 80, width: 100, height: 80), 0, 1, .outOfBounds)
+                (CGRect(x: allowed.minX, y: origin.y + 500, width: 10, height: 10), -1, 0, .outOfBounds),
+                (CGRect(x: allowed.maxX - 10, y: origin.y + 500, width: 10, height: 10), 1, 0, .outOfBounds),
+                (CGRect(x: origin.x + 200, y: allowed.minY, width: 10, height: 10), 0, -1, .outOfBounds),
+                (CGRect(x: origin.x + 200, y: allowed.maxY - 10, width: 10, height: 10), 0, 1, .outOfBounds)
             ]
             for (index, exclusion) in exclusions.enumerated() {
                 let reason: LockScreenWidgetResolutionReason = index == 0 ? .predictedClock : .predictedAuthentication
-                cases.append((CGRect(x: exclusion.minX - 100, y: exclusion.midY - 40,
-                                     width: 100, height: 80), 1, 0, reason))
-                cases.append((CGRect(x: exclusion.maxX, y: exclusion.midY - 40,
-                                     width: 100, height: 80), -1, 0, reason))
-                cases.append((CGRect(x: exclusion.midX - 50,
-                                     y: index == 0 ? exclusion.minY - 80 : exclusion.maxY,
-                                     width: 100, height: 80), 0, index == 0 ? 1 : -1, reason))
+                cases.append((CGRect(x: exclusion.minX - 10, y: exclusion.midY - 5,
+                                     width: 10, height: 10), 1, 0, reason))
+                cases.append((CGRect(x: exclusion.maxX, y: exclusion.midY - 5,
+                                     width: 10, height: 10), -1, 0, reason))
+                cases.append((CGRect(x: exclusion.midX - 5, y: exclusion.minY - 10,
+                                     width: 10, height: 10), 0, 1, reason))
+                cases.append((CGRect(x: exclusion.midX - 5, y: exclusion.maxY,
+                                     width: 10, height: 10), 0, -1, reason))
             }
             for (frame, dx, dy, reason) in cases {
                 for intrusion in [0.0, 0.000001] {
                     let moved = frame.offsetBy(dx: dx * intrusion, dy: dy * intrusion)
                     let saved = placement("a", x: (moved.midX - origin.x) / screen.frame.width,
                                           y: (moved.midY - origin.y) / screen.frame.height)
-                    let offerings = [offering("a")]
+                    let offerings = [offering("a", width: 10, height: 10)]
                     let expected: [LockScreenWidgetResolutionReason] = intrusion == 0 ? [] : [reason]
                     XCTAssertEqual(resolve([saved], offerings: offerings, display: screen).placements[0].reasons,
                                    expected)
@@ -180,6 +186,80 @@ final class LockScreenWidgetPresentationTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testNativeWidgetFootprintsAtCenterAndOffCenterAcrossScreenSizes() {
+        let screens: [(Double, Double)] = [(1440, 450), (1440, 600), (1440, 900), (800, 600), (500, 600)]
+        for origin in [CGPoint.zero, CGPoint(x: -1440.25, y: -300.5)] {
+            for (width, height) in screens {
+                let screen = display(frame: CGRect(origin: origin, size: CGSize(width: width, height: height)))
+                for (widgetWidth, widgetHeight) in [(400.0, 168.0), (220.0, 100.0)] {
+                    for x in [0.5, 0.2] {
+                        let saved = placement("a", x: x)
+                        let offerings = [offering("a", width: widgetWidth, height: widgetHeight)]
+                        let expected: [LockScreenWidgetResolutionReason]
+                        if x == 0.2 && (width == 500 || (width == 800 && widgetWidth == 400)) {
+                            expected = [.outOfBounds]
+                        } else if x == 0.5 && height == 450 && widgetWidth == 400 {
+                            expected = [.predictedAuthentication]
+                        } else {
+                            expected = []
+                        }
+                        let result = resolve([saved], offerings: offerings, display: screen).placements[0]
+                        XCTAssertEqual(result.reasons, expected,
+                            "\(widgetWidth)×\(widgetHeight) at x=\(x) on \(width)×\(height), origin \(origin)")
+                        XCTAssertEqual(result.presentation?.globalFrame.size,
+                                       CGSize(width: widgetWidth, height: widgetHeight))
+                        let candidate = LockScreenWidgetPresentationResolver.evaluateCandidate(saved,
+                            configuration: .init(placements: []), offerings: offerings, display: screen,
+                            policy: policy, capabilities: capabilities)
+                        XCTAssertEqual(candidate.reasons, expected)
+                    }
+                }
+            }
+        }
+    }
+
+    func testNewlyEligibleSavedPlacementsRevalidateWithoutChangingConfiguration() throws {
+        let oldPolicy = LockScreenWidgetGeometryPolicy(horizontalInset: 0.035, topInset: 0.14,
+            bottomInset: 0.11, predictedClock: CGRect(x: 0.25, y: 0.08, width: 0.5, height: 0.26),
+            predictedAuthentication: CGRect(x: 0.3, y: 0.62, width: 0.4, height: 0.34), gapFraction: 0.015)
+        let screen = display()
+        let saved = [placement("left", x: 0.08), placement("right", x: 0.92),
+                     placement("top", x: 0.15, y: 0.85), placement("bottom", x: 0.15, y: 0.12),
+                     placement("clock", x: 0.27, y: 0.8), placement("auth", x: 0.3, y: 0.2)]
+        for entry in saved {
+            let config = LockScreenWidgetConfiguration(enabled: true, placements: [entry])
+            let bytes = try config.encodedForStorage()
+            let offerings = [offering(entry.widgetID)]
+            let old = LockScreenWidgetPresentationResolver.resolve(configuration: config, offerings: offerings,
+                display: screen, policy: oldPolicy, capabilities: capabilities)
+            XCTAssertTrue(old.eligible.isEmpty)
+            let updated = resolve(config.placements, offerings: offerings, display: screen)
+            XCTAssertEqual(updated.eligible.map(\.identity), [entry.identity])
+            XCTAssertEqual(updated.placements.map(\.placement), config.placements)
+            XCTAssertEqual(try config.encodedForStorage(), bytes)
+        }
+        // The formerly out-of-bounds entry now reserves space: neither saved order wins.
+        let pair = [saved[0], placement("neighbor", x: 0.18)]
+        let config = LockScreenWidgetConfiguration(enabled: true, placements: pair)
+        let bytes = try config.encodedForStorage()
+        let offerings = pair.map { offering($0.widgetID) }
+        let old = LockScreenWidgetPresentationResolver.resolve(configuration: config, offerings: offerings,
+            display: screen, policy: oldPolicy, capabilities: capabilities)
+        XCTAssertEqual(old.eligible.map(\.identity), [pair[1].identity])
+        for entries in [pair, Array(pair.reversed())] {
+            let updated = resolve(entries, offerings: offerings, display: screen)
+            XCTAssertTrue(updated.eligible.isEmpty)
+            for result in updated.placements {
+                let other = pair.first { $0.identity != result.placement.identity }!
+                XCTAssertEqual(result.reasons, [.conflict(other.identity)])
+            }
+        }
+        let candidate = LockScreenWidgetPresentationResolver.evaluateCandidate(pair[0], configuration: config,
+            offerings: offerings, display: screen, policy: policy, capabilities: capabilities)
+        XCTAssertEqual(candidate.reasons, [.conflict(pair[1].identity)])
+        XCTAssertEqual(try config.encodedForStorage(), bytes)
     }
 
     func testAllConflictParticipantsRetainedWithoutGreedyWinner() {
@@ -216,7 +296,7 @@ final class LockScreenWidgetPresentationTests: XCTestCase {
 
     func testExcludedPlacementsDoNotSuppressNearbyValidPlacements() {
         // Ten points apart (<15), but the clock participant is individually excluded.
-        let saved = [placement("valid", x: 0.3, y: 0.59), placement("clock", x: 0.3, y: 0.68)]
+        let saved = [placement("valid", x: 0.35, y: 0.65), placement("clock", x: 0.35, y: 0.74)]
         let snapshot = resolve(saved, offerings: [offering("valid"), offering("clock")], display: display())
         XCTAssertEqual(snapshot.eligible.map(\.identity), [saved[0].identity])
         XCTAssertEqual(snapshot.placements[1].reasons, [.predictedClock])

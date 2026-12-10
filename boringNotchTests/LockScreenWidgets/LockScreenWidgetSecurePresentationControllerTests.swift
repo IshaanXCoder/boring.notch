@@ -183,6 +183,61 @@ final class LockScreenWidgetSecurePresentationControllerTests: XCTestCase {
         }
     }
 
+    func testReducedPolicyMatchesEditorAndSecureHostsWithoutRewritingSavedIntent() throws {
+        let cases: [(Double, Double, Double, Double, Double, Bool)] = [
+            // Screen width/height, native width/height, center X, conflicting neighbor.
+            (1000, 1000, 100, 80, 0.08, false),
+            (1000, 1000, 100, 80, 0.08, true),
+            (1440, 450, 400, 168, 0.5, false),
+            (1440, 450, 400, 168, 0.2, false),
+            (1440, 600, 400, 168, 0.5, false),
+            (1440, 450, 220, 100, 0.5, false),
+            (500, 600, 220, 100, 0.2, false)
+        ]
+        for (screenWidth, screenHeight, width, height, x, conflict) in cases {
+            let registry = LockScreenWidgetRegistry(), provider = Provider()
+            let ids = conflict ? ["a", "b"] : ["a"]
+            registry.replace(providerID: "test", snapshot: .init(lockScreenWidgets: ids.map {
+                .init(id: $0, title: $0, variants: [.init(id: "small", title: "Small", width: width, height: height)])
+            }), source: provider)
+            let config = LockScreenWidgetConfiguration(enabled: true, placements: ids.enumerated().map {
+                .init(providerID: "test", widgetID: $0.element, variantID: "small",
+                      center: .init(x: x + Double($0.offset) * 0.1, y: 0.5))
+            })
+            let bytes = try config.encodedForStorage()
+            let display = LockScreenWidgetDisplay(displayUUID: UUID().uuidString, displayID: 1,
+                isBuiltIn: true, isMain: true,
+                frame: CGRect(x: -1440.25, y: -200.5, width: screenWidth, height: screenHeight))
+            let capabilities = LockScreenWidgetMaterialCapabilities(liquidGlass: false, frostedGlass: false)
+            var writes = 0
+            let editor = LockScreenWidgetEditor(registry: registry, capabilities: capabilities,
+                display: { display }, load: { config }, save: { _ in writes += 1 })
+            let snapshot = LockScreenWidgetPresentationResolver.resolve(configuration: config,
+                offerings: registry.offerings, display: display, policy: .provisional, capabilities: capabilities)
+            XCTAssertEqual(editor.snapshot(), snapshot)
+            let center = LiveActivityCenter()
+            var hosts: [Host] = []
+            let controller = LockScreenWidgetSecurePresentationController(registry: registry, center: center,
+                snapshot: { snapshot }, makeHost: {
+                    let host = Host()
+                    hosts.append(host)
+                    return host
+                }, reduceMotion: { true })
+            controller.start(changes: Empty<Void, Never>().eraseToAnyPublisher())
+            center.updateSession(locked: true)
+            controller.activateAfterDesktopCleanup()
+            XCTAssertEqual(hosts.count, snapshot.eligible.count)
+            XCTAssertEqual(provider.calls, snapshot.eligible.count)
+            for presentation in snapshot.eligible {
+                XCTAssertTrue(hosts.contains { $0.shown && $0.frames.last == presentation.globalFrame })
+            }
+            XCTAssertEqual(writes, 0)
+            XCTAssertEqual(editor.configuration, config)
+            XCTAssertEqual(try config.encodedForStorage(), bytes)
+            controller.stop()
+        }
+    }
+
     func testEntranceDeadlineIsStableAndUsesLatestFrameExactlyOnce() {
         let f = Fixture()
         f.scheduler.immediate = false

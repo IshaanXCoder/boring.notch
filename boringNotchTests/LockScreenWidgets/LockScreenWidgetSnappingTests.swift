@@ -93,7 +93,7 @@ final class LockScreenWidgetSnappingTests: XCTestCase {
                     XCTAssertNil(LockScreenWidgetSnapping.center(editor: editor, token: token,
                         canvasPointer: .zero, transform: staleTransform, trash: false))
                     // The second position snaps into the clock exclusion; never fall back to raw.
-                    let point = invalid ? CGPoint(x: -497, y: 850) : CGPoint(x: -880, y: 703)
+                    let point = invalid ? CGPoint(x: -497, y: 900) : CGPoint(x: -880, y: 703)
                     let pointer = transform.canvasPoint(fromGlobal: CGPoint(
                         x: point.x + offset.width, y: point.y + offset.height))
                     let raw = try XCTUnwrap(editor.center(token: token, canvasPointer: pointer, transform: transform))
