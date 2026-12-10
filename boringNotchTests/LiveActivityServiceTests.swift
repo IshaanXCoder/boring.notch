@@ -155,6 +155,148 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(service.snapshot(in: display).selectedID, music.id)
     }
 
+    func testInterruptRestoresFocusWithOriginalDeadlineAndRegistration() throws {
+        let scheduler = ActivityTestScheduler()
+        let service = LiveActivityService(scheduler: scheduler)
+        let focus = descriptor("focus", lifetime: .until(scheduler.now + 10))
+        let focusOwner = try service.register(focus)
+        XCTAssertTrue(service.select(focus.id, in: display))
+        scheduler.advance(by: 2)
+        let bluetooth = descriptor(
+            "bluetooth", presentation: .interrupt, lifetime: .until(scheduler.now + 3),
+            participatesInCycling: false
+        )
+        let bluetoothOwner = try service.register(bluetooth)
+        defer { focusOwner.unregister(); bluetoothOwner.unregister() }
+
+        XCTAssertEqual(service.snapshot(in: display).selectedID, bluetooth.id)
+        XCTAssertEqual(service.snapshot(in: display).activities.first { $0.id == focus.id }, focus)
+        scheduler.advance(by: 3)
+
+        XCTAssertEqual(service.snapshot(in: display).selectedActivity, focus)
+        XCTAssertEqual(service.registeredIDs, [focus.id, bluetooth.id])
+        XCTAssertThrowsError(try service.register(focus)) {
+            XCTAssertEqual($0 as? LiveActivityRegistrationError, .duplicateID(focus.id))
+        }
+        scheduler.advance(by: 4)
+        XCTAssertEqual(service.snapshot(in: display).selectedActivity, focus)
+        scheduler.advance(by: 1)
+        XCTAssertNil(service.snapshot(in: display).selectedID, "restoration must not restart Focus's lifetime")
+        XCTAssertTrue(service.registeredIDs.contains(focus.id))
+        try focusOwner.update(descriptor("focus"))
+        XCTAssertEqual(service.snapshot(in: display).selectedID, focus.id, "the original owner remains valid")
+    }
+
+    func testRapidInterruptRenewalsIgnoreStaleCallbacksBeforeRestoringFocus() throws {
+        let scheduler = ActivityTestScheduler()
+        let service = LiveActivityService(scheduler: scheduler)
+        let focus = descriptor("focus", lifetime: .until(scheduler.now + 20))
+        let focusOwner = try service.register(focus)
+        var bluetooth = descriptor(
+            "bluetooth", presentation: .interrupt, lifetime: .until(scheduler.now + 2),
+            participatesInCycling: false
+        )
+        let bluetoothOwner = try service.register(bluetooth)
+        defer { focusOwner.unregister(); bluetoothOwner.unregister() }
+
+        scheduler.advance(by: 1)
+        bluetooth.lifetime = .until(scheduler.now + 3)
+        try bluetoothOwner.update(bluetooth)
+        bluetooth.lifetime = .until(scheduler.now + 5)
+        try bluetoothOwner.update(bluetooth)
+        scheduler.advance(by: 3)
+        // Focus owns callback 0; the first two interrupt deadlines are now stale.
+        scheduler.deliverStaleCallback(at: 1)
+        scheduler.deliverStaleCallback(at: 2)
+        XCTAssertEqual(service.snapshot(in: display).selectedActivity, bluetooth)
+        XCTAssertEqual(service.snapshot(in: display).activities.first { $0.id == focus.id }, focus)
+
+        scheduler.advance(by: 2)
+        XCTAssertEqual(service.snapshot(in: display).selectedActivity, focus)
+        scheduler.deliverStaleCallback(at: 1)
+        scheduler.deliverStaleCallback(at: 2)
+        XCTAssertEqual(service.snapshot(in: display).selectedActivity, focus)
+    }
+
+    func testFocusEndedDuringInterruptIsNotRestored() throws {
+        let scheduler = ActivityTestScheduler()
+        let service = LiveActivityService(scheduler: scheduler)
+        let focus = descriptor("focus", lifetime: .until(scheduler.now + 10))
+        let focusOwner = try service.register(focus)
+        let bluetooth = descriptor(
+            "bluetooth", presentation: .interrupt, lifetime: .until(scheduler.now + 3),
+            participatesInCycling: false
+        )
+        let bluetoothOwner = try service.register(bluetooth)
+        defer { focusOwner.unregister(); bluetoothOwner.unregister() }
+        XCTAssertEqual(service.snapshot(in: display).selectedID, bluetooth.id)
+
+        focusOwner.end()
+        XCTAssertEqual(service.snapshot(in: display).selectedID, bluetooth.id)
+        scheduler.advance(by: 3)
+        XCTAssertTrue(service.snapshot(in: display).activities.isEmpty)
+        scheduler.advance(by: 7)
+        scheduler.deliverStaleCallback(at: 0)
+        XCTAssertTrue(service.snapshot(in: display).activities.isEmpty)
+        XCTAssertTrue(service.registeredIDs.contains(focus.id), "ending preserves the reservation, not the content")
+    }
+
+    func testFocusReplacedDuringInterruptRestoresOnlyNewRegistration() throws {
+        let scheduler = ActivityTestScheduler()
+        let service = LiveActivityService(scheduler: scheduler)
+        let focus = descriptor("focus", lifetime: .until(scheduler.now + 4))
+        let oldOwner = try service.register(focus)
+        let bluetooth = descriptor(
+            "bluetooth", presentation: .interrupt, lifetime: .until(scheduler.now + 6),
+            participatesInCycling: false
+        )
+        let bluetoothOwner = try service.register(bluetooth)
+        scheduler.advance(by: 1)
+        oldOwner.unregister()
+        let replacement = descriptor("focus", priority: 20, lifetime: .until(scheduler.now + 10))
+        let newOwner = try service.register(replacement)
+        defer { newOwner.unregister(); bluetoothOwner.unregister() }
+        XCTAssertEqual(service.snapshot(in: display).selectedID, bluetooth.id)
+
+        scheduler.advance(by: 3)
+        scheduler.deliverStaleCallback(at: 0)
+        oldOwner.end()
+        XCTAssertThrowsError(try oldOwner.update(focus))
+        XCTAssertEqual(service.snapshot(in: display).selectedID, bluetooth.id)
+        scheduler.advance(by: 2)
+        XCTAssertEqual(service.snapshot(in: display).selectedActivity, replacement)
+        scheduler.deliverStaleCallback(at: 0)
+        XCTAssertEqual(service.snapshot(in: display).selectedActivity, replacement)
+        scheduler.advance(by: 5)
+        XCTAssertTrue(service.snapshot(in: display).activities.isEmpty)
+    }
+
+    func testFocusExpiredDuringInterruptIsNotRestoredEvenBeforeTimerDelivery() throws {
+        // Cover both normal expiry delivery and a delayed Focus callback after the interrupt ends.
+        for deliverExpiry in [true, false] {
+            let scheduler = ActivityTestScheduler()
+            let service = LiveActivityService(scheduler: scheduler)
+            let focus = descriptor("focus", lifetime: .until(scheduler.now + 2))
+            let focusOwner = try service.register(focus)
+            let bluetooth = descriptor(
+                "bluetooth", presentation: .interrupt, lifetime: .until(scheduler.now + 5),
+                participatesInCycling: false
+            )
+            let bluetoothOwner = try service.register(bluetooth)
+            defer { focusOwner.unregister(); bluetoothOwner.unregister() }
+            XCTAssertEqual(service.snapshot(in: display).selectedID, bluetooth.id)
+
+            scheduler.advance(by: 3, deliver: deliverExpiry)
+            XCTAssertEqual(service.snapshot(in: display).activities, [bluetooth])
+            bluetoothOwner.end()
+            XCTAssertTrue(service.snapshot(in: display).activities.isEmpty)
+            scheduler.advance(by: 2)
+            scheduler.deliverStaleCallback(at: 0)
+            XCTAssertTrue(service.snapshot(in: display).activities.isEmpty)
+            XCTAssertTrue(service.registeredIDs.contains(focus.id))
+        }
+    }
+
     func testPerDisplayEligibilityAndSelectionAreIndependent() throws {
         let service = LiveActivityService()
         let primary = descriptor("primary", scope: .displays(["built-in"]))

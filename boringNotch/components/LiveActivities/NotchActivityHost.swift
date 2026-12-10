@@ -21,11 +21,11 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
     private let trailing: Trailing
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Seeded from the last measurement for this activity so a freshly
-    /// inserted host (every close, or any identity change above it) lays out
-    /// at its real width on the first frame instead of collapsing to zero and
-    /// animating back open.
-    @State private var idealWidths: ActivitySideWidths
+    @State private var measurement: ActivitySideWidthMeasurement?
+
+    private var idealWidths: ActivitySideWidths {
+        ActivitySideWidthCache.resolve(for: contentID, height: height, measurement: measurement)
+    }
 
     init(
         contentID: AnyHashable,
@@ -45,9 +45,6 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         self.onWidthChange = onWidthChange
         self.leading = leading()
         self.trailing = trailing()
-        _idealWidths = State(
-            initialValue: ActivitySideWidthCache.widths(for: contentID, height: height) ?? ActivitySideWidths()
-        )
     }
 
     private var metrics: NotchActivityLayoutMetrics {
@@ -89,11 +86,9 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
             else { return }
             let next = ActivitySideWidths(leading: leading, trailing: trailing)
             ActivitySideWidthCache.store(next, for: contentID, height: height)
-            guard next != idealWidths else { return }
-            // A new activity has no cached widths: let the sideWidth animation
-            // open it on its first measurement too. Cached widths still avoid
-            // collapsing and reopening an activity when the notch closes.
-            idealWidths = next
+            let nextMeasurement = ActivitySideWidthMeasurement(id: contentID, height: height, widths: next)
+            guard nextMeasurement != measurement else { return }
+            measurement = nextMeasurement
         }
         .onPreferenceChange(ActivityHostWidthKey.self, perform: onWidthChange)
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: metrics.sideWidth)
@@ -146,15 +141,21 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
     }
 }
 
-private struct ActivitySideWidths: Equatable {
+struct ActivitySideWidths: Equatable {
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
+}
+
+struct ActivitySideWidthMeasurement: Equatable {
+    let id: AnyHashable
+    let height: CGFloat
+    let widths: ActivitySideWidths
 }
 
 /// Last measured side widths per activity and height. Hosts are torn down on
 /// every open/close, so `@State` alone cannot carry the measurement across.
 @MainActor
-private enum ActivitySideWidthCache {
+enum ActivitySideWidthCache {
     private struct Key: Hashable {
         let id: AnyHashable
         let height: CGFloat
@@ -162,8 +163,22 @@ private enum ActivitySideWidthCache {
 
     private static var storage: [Key: ActivitySideWidths] = [:]
 
-    static func widths(for id: AnyHashable, height: CGFloat) -> ActivitySideWidths? {
-        storage[Key(id: id, height: height)]
+    static func resolve(
+        for id: AnyHashable,
+        height: CGFloat,
+        measurement: ActivitySideWidthMeasurement?
+    ) -> ActivitySideWidths {
+        if let measurement, measurement.id == id, measurement.height == height {
+            return measurement.widths
+        }
+        // Resolve the incoming identity during body evaluation, not in an
+        // onChange callback one layout later. @State can outlive a selection.
+        if let cached = storage[Key(id: id, height: height)] {
+            return cached
+        }
+        // A first-time interrupt has no measurement yet. Keep the allocated
+        // space until it measures rather than collapsing through zero first.
+        return measurement?.widths ?? ActivitySideWidths()
     }
 
     static func store(_ widths: ActivitySideWidths, for id: AnyHashable, height: CGFloat) {

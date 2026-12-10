@@ -66,6 +66,51 @@ final class NotchActivityLayoutTests: XCTestCase {
         XCTAssertEqual(expanded.protectedWidth, compact.protectedWidth)
     }
 
+    @MainActor
+    func testReturningActivityUsesItsCachedWidthsBeforeRemeasurement() {
+        let focus = AnyHashable(UUID())
+        let bluetooth = AnyHashable(UUID())
+        let focusWidths = ActivitySideWidths(leading: 24, trailing: 64)
+        let bluetoothWidths = ActivitySideWidths(leading: 32, trailing: 150)
+        ActivitySideWidthCache.store(focusWidths, for: focus, height: 38)
+        ActivitySideWidthCache.store(bluetoothWidths, for: bluetooth, height: 38)
+
+        let focusMeasurement = ActivitySideWidthMeasurement(id: focus, height: 38, widths: focusWidths)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: bluetooth, height: 38, measurement: focusMeasurement), bluetoothWidths)
+
+        let bluetoothMeasurement = ActivitySideWidthMeasurement(id: bluetooth, height: 38, widths: bluetoothWidths)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: focus, height: 38, measurement: bluetoothMeasurement), focusWidths)
+        // Even an outgoing preference callback cannot supply the incoming allocation.
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: bluetooth, height: 38, measurement: focusMeasurement), bluetoothWidths)
+    }
+
+    @MainActor
+    func testUnmeasuredInterruptKeepsAllocationUntilItsFirstMeasurement() {
+        let focus = AnyHashable(UUID())
+        let bluetooth = AnyHashable(UUID())
+        let focusWidths = ActivitySideWidths(leading: 24, trailing: 64)
+        let previous = ActivitySideWidthMeasurement(id: focus, height: 38, widths: focusWidths)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: bluetooth, height: 38, measurement: previous), focusWidths)
+
+        let measured = ActivitySideWidths(leading: 32, trailing: 150)
+        let current = ActivitySideWidthMeasurement(id: bluetooth, height: 38, widths: measured)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: bluetooth, height: 38, measurement: current), measured)
+    }
+
+    @MainActor
+    func testFreshHostRestoresCacheAndCurrentMeasurementsCanShrink() {
+        let id = AnyHashable(UUID())
+        let cached = ActivitySideWidths(leading: 100, trailing: 50)
+        ActivitySideWidthCache.store(cached, for: id, height: 38)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: id, height: 38, measurement: nil), cached)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: id, height: 42, measurement: nil), ActivitySideWidths())
+
+        let smaller = ActivitySideWidths(leading: 20, trailing: 30)
+        let measurement = ActivitySideWidthMeasurement(id: id, height: 38, widths: smaller)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: id, height: 38, measurement: measurement), smaller)
+        XCTAssertEqual(ActivitySideWidthCache.resolve(for: AnyHashable(UUID()), height: 38, measurement: nil), ActivitySideWidths())
+    }
+
     private func metrics(
         leading: CGFloat,
         trailing: CGFloat,
