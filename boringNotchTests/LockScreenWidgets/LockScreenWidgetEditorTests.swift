@@ -94,7 +94,7 @@ final class LockScreenWidgetEditorTests: XCTestCase {
         XCTAssertGreaterThan(storage.writes, 3)
     }
 
-    func testPickerClickAddsExactCenterAndRejectsDuplicateOrOverlap() async throws {
+    func testPickerClickAddsExactCenterRejectsDuplicateAndFullNoFitLeavesArrangementUntouched() async throws {
         try await MainActor.run {
             let storage = try EditorStorage()
             let (editor, registry, provider) = fixture(storage: storage)
@@ -114,11 +114,148 @@ final class LockScreenWidgetEditorTests: XCTestCase {
             let other = LockScreenWidgetIdentity(providerID: "other", widgetID: "widget")
             registry.replace(providerID: other.providerID,
                              snapshot: .init(lockScreenWidgets: [descriptor]), source: provider)
+            let before = storage.data
             let error = LockScreenWidgetPicker.add(identity: other, variantID: "standard", editor: editor)
             XCTAssertTrue(error?.contains("Overlaps another widget") == true)
             XCTAssertEqual(storage.writes, 1)
             XCTAssertNil(editor.activeToken)
+            XCTAssertEqual(storage.data, before)
             XCTAssertEqual(try storage.load().placements.count, 1)
+        }
+    }
+
+    func testPickerFallbackUsesFreshOccupancyAfterMoveAndRemoveAndNeverMovesExisting() throws {
+        let storage = try EditorStorage()
+        let (editor, registry, provider) = fixture(storage: storage)
+        let other = LockScreenWidgetIdentity(providerID: "other", widgetID: "widget")
+        registry.replace(providerID: other.providerID, snapshot: .init(lockScreenWidgets: [
+            .init(id: other.widgetID, title: "Other", variants: [
+                .init(id: "small", title: "Small", width: 100, height: 80)
+            ])
+        ]), source: provider)
+        XCTAssertNil(LockScreenWidgetPicker.add(identity: identity, variantID: "small", editor: editor))
+        XCTAssertNil(LockScreenWidgetPicker.add(identity: other, variantID: "small", editor: editor))
+        XCTAssertEqual(editor.configuration?.placements.last?.center, .init(x: 0.5, y: 0.404))
+        let cached = try XCTUnwrap(editor.pickerPositions.positions(for: XCTUnwrap(editor.selectedDisplay).frame))
+        let before = editor.configuration
+        let move = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+        XCTAssertFalse(editor.drop(token: move, center: .init(x: 0.5, y: 0.404)), "A over B remains rejected, not auto-placed")
+        XCTAssertEqual(editor.configuration, before)
+        let moving = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+        XCTAssertTrue(editor.drop(token: moving, center: center))
+        let removal = try XCTUnwrap(editor.beginDrag(identity: other, variantID: "small", moving: true))
+        XCTAssertTrue(editor.trash(token: removal))
+        XCTAssertNil(LockScreenWidgetPicker.add(identity: other, variantID: "small", editor: editor))
+        XCTAssertEqual(editor.configuration?.placements.last?.center, .init(x: 0.5, y: 0.5))
+        let removalAgain = try XCTUnwrap(editor.beginDrag(identity: other, variantID: "small", moving: true))
+        XCTAssertTrue(editor.trash(token: removalAgain))
+        let returnToCenter = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "small", moving: true))
+        XCTAssertTrue(editor.drop(token: returnToCenter, center: .init(x: 0.5, y: 0.5)))
+        XCTAssertNil(LockScreenWidgetPicker.add(identity: other, variantID: "small", editor: editor))
+        XCTAssertEqual(editor.configuration?.placements.last?.center, .init(x: 0.5, y: 0.404))
+        XCTAssertTrue(cached === editor.pickerPositions.positions(for: try XCTUnwrap(editor.selectedDisplay).frame))
+    }
+
+    func testPickerExclusionFallbackAndNoFitAcrossNativeSizesAndShortNarrowDisplays() throws {
+        for (width, height, widgetWidth, widgetHeight) in [
+            (1440.0, 450.0, 400.0, 168.0), (1440, 450, 220, 100),
+            (450, 900, 320, 112), (1000, 1000, 480, 280), (80, 80, 100, 80)
+        ] {
+            let storage = try EditorStorage()
+            let registry = LockScreenWidgetRegistry()
+            let provider = EditorProvider()
+            registry.replace(providerID: identity.providerID, snapshot: .init(lockScreenWidgets: [
+                .init(id: identity.widgetID, title: "Widget", variants: [
+                    .init(id: "size", title: "Size", width: widgetWidth, height: widgetHeight)
+                ])
+            ]), source: provider)
+            let frame = CGRect(x: -1440.25, y: -200.75, width: width, height: height)
+            let display = LockScreenWidgetDisplay(displayUUID: UUID().uuidString, displayID: 1,
+                isBuiltIn: true, isMain: true, frame: frame)
+            let editor = LockScreenWidgetEditor(registry: registry, display: { display },
+                load: { try storage.load() }, save: { try storage.save($0) })
+            let token = try XCTUnwrap(editor.beginDrag(identity: identity, variantID: "size", moving: false))
+            let candidates = [.init(x: 0.5, y: 0.5)] + (try XCTUnwrap(editor.pickerPositions.positions(for: frame))).centers
+            let expected = candidates.first { editor.evaluate(token: token, center: $0)?.eligible != nil }
+            editor.cancelDrag(token: token)
+            let before = storage.data
+            let error = LockScreenWidgetPicker.add(identity: identity, variantID: "size", editor: editor)
+            XCTAssertEqual(error == nil, expected != nil)
+            XCTAssertEqual(editor.configuration?.placements.first?.center, expected)
+            XCTAssertEqual(storage.writes, expected == nil ? 0 : 1)
+            if expected == nil { XCTAssertEqual(storage.data, before) }
+            XCTAssertNil(editor.activeToken)
+        }
+    }
+
+    func testPickerFallbackRevocationAndSupersedingTokenDoNotWriteOrCancelNewDrag() throws {
+        for (change, mutationRead) in [("revoke", 3), ("replace", 3), ("token", 3),
+                                       ("revoke", 12), ("replace", 12), ("token", 12)] {
+            let storage = try EditorStorage(.init(enabled: true, placements: [
+                .init(providerID: identity.providerID, widgetID: identity.widgetID,
+                      variantID: "small", center: .init(x: 0.5, y: 0.5))
+            ]))
+            let (_, registry, provider) = fixture(storage: storage)
+            let other = LockScreenWidgetIdentity(providerID: "other", widgetID: "widget")
+            let snapshot = LockScreenWidgetSnapshot(lockScreenWidgets: [
+                .init(id: "widget", title: "Other", variants: [
+                    .init(id: "small", title: "Small", width: 100, height: 80)
+                ])
+            ])
+            registry.replace(providerID: other.providerID, snapshot: snapshot, source: provider)
+            let display = LockScreenWidgetDisplay(displayUUID: UUID().uuidString, displayID: 1,
+                isBuiltIn: true, isMain: true, frame: CGRect(x: -1000.25, y: -200.75, width: 1000, height: 1000))
+            var reads = 0
+            var newer: UUID?
+            var editor: LockScreenWidgetEditor!
+            editor = LockScreenWidgetEditor(registry: registry, display: {
+                reads += 1
+                // Reads 1/2 are center evaluation/cache geometry; 3 is the first
+                // fallback, 12 is the first accepted fallback (0, -96 points).
+                // Mutating there must still be rejected by the final guarded drop.
+                if reads == mutationRead {
+                    if change == "revoke" { registry.remove(providerID: other.providerID) }
+                    if change == "replace" {
+                        registry.replace(providerID: other.providerID, snapshot: snapshot, source: EditorProvider())
+                    }
+                    if change == "token" {
+                        newer = editor.beginDrag(identity: other, variantID: "small", moving: false)
+                    }
+                }
+                return display
+            }, load: { try storage.load() }, save: { try storage.save($0) })
+            let before = storage.data
+            XCTAssertNotNil(LockScreenWidgetPicker.add(identity: other, variantID: "small", editor: editor))
+            XCTAssertEqual(storage.data, before)
+            XCTAssertEqual(storage.writes, 0)
+            XCTAssertEqual(editor.activeToken, newer)
+            if change == "token" { XCTAssertNotNil(newer) }
+        }
+    }
+
+    func testPickerFallbackFinalCommitRejectsConcurrentStorageAndSaveFailure() throws {
+        for failure in ["save", "stale", "corrupt"] {
+            let storage = try EditorStorage()
+            let (editor, registry, provider) = fixture(storage: storage)
+            XCTAssertNil(LockScreenWidgetPicker.add(identity: identity, variantID: "small", editor: editor))
+            let other = LockScreenWidgetIdentity(providerID: "other", widgetID: "widget")
+            registry.replace(providerID: other.providerID, snapshot: .init(lockScreenWidgets: [
+                .init(id: "widget", title: "Other", variants: [
+                    .init(id: "small", title: "Small", width: 100, height: 80)
+                ])
+            ]), source: provider)
+            if failure == "save" { storage.failSave = true }
+            if failure == "stale" {
+                var external = try storage.load()
+                external.requestedAppearance.material = .solid
+                storage.data = try external.encodedForStorage()
+            }
+            if failure == "corrupt" { storage.data = Data("corrupt".utf8) }
+            let before = storage.data
+            XCTAssertNotNil(LockScreenWidgetPicker.add(identity: other, variantID: "small", editor: editor))
+            XCTAssertEqual(storage.data, before)
+            XCTAssertEqual(storage.writes, 1)
+            XCTAssertNil(editor.activeToken)
         }
     }
 

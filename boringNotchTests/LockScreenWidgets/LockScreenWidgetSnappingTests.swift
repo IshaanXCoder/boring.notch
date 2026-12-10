@@ -38,6 +38,34 @@ final class LockScreenWidgetSnappingTests: XCTestCase {
         }
     }
 
+    func testPickerPositionCacheReusesGeometryAndInvalidatesPointDimensionsAndOrigin() throws {
+        let cache = LockScreenWidgetPickerPositions()
+        for frame in [CGRect(x: -1000.25, y: -200.75, width: 1000, height: 1000),
+                      CGRect(x: -1440.25, y: 200.5, width: 1440, height: 450),
+                      CGRect(x: 0, y: 0, width: 40, height: 70)] {
+            let entry = try XCTUnwrap(cache.positions(for: frame))
+            XCTAssertTrue(entry === cache.positions(for: frame))
+            let transform = try XCTUnwrap(LockScreenWidgetCanvasTransform(displayFrame: frame, canvasOrigin: .zero, scale: 1))
+            let grid = LockScreenWidgetGrid(transform: transform)
+            XCTAssertEqual(entry.centers.count, grid.canvasPoints().count - 1)
+            XCTAssertTrue(grid.centers().filter { $0 != .init(x: 0.5, y: 0.5) }.allSatisfy { entry.centers.contains($0) })
+            if frame.width >= 96 && frame.height >= 96 {
+                XCTAssertEqual(Array(entry.centers.prefix(4)), [
+                    .init(x: 0.5 - 48 / frame.width, y: 0.5),
+                    .init(x: 0.5, y: 0.5 - 48 / frame.height),
+                    .init(x: 0.5, y: 0.5 + 48 / frame.height),
+                    .init(x: 0.5 + 48 / frame.width, y: 0.5)
+                ])
+            }
+            for changed in [CGRect(x: frame.minX, y: frame.minY, width: frame.width + 1, height: frame.height),
+                            CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height + 1),
+                            frame.offsetBy(dx: 0.25, dy: -0.5)] {
+                XCTAssertFalse(entry === cache.positions(for: changed))
+            }
+        }
+        XCTAssertNil(cache.positions(for: .zero))
+    }
+
     func testFeedbackTransitionsWithoutPhysicalSideEffects() {
         var feedback = LockScreenWidgetGridFeedback()
         let a = UUID(), b = UUID()

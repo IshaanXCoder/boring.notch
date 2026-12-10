@@ -16,17 +16,64 @@ struct LockScreenWidgetGrid {
                      y: 0.5 + ((raw.y - 0.5) * frame.height / Self.spacing).rounded() * Self.spacing / frame.height)
     }
 
-    func canvasPoints() -> [CGPoint] {
+    func centers() -> [LockScreenWidgetCenter] {
         let frame = transform.displayFrame
         let columns = Int(floor(frame.width / 2 / Self.spacing))
         let rows = Int(floor(frame.height / 2 / Self.spacing))
         return (-columns...columns).flatMap { x in
             (-rows...rows).map { y in
-                transform.canvasPoint(fromGlobal: CGPoint(
-                    x: frame.midX + Double(x) * Self.spacing,
-                    y: frame.midY + Double(y) * Self.spacing))
+                LockScreenWidgetCenter(x: 0.5 + Double(x) * Self.spacing / frame.width,
+                                       y: 0.5 + Double(y) * Self.spacing / frame.height)
             }
         }
+    }
+
+    func canvasPoints() -> [CGPoint] {
+        let frame = transform.displayFrame
+        return centers().map {
+            transform.canvasPoint(fromGlobal: CGPoint(x: frame.minX + $0.x * frame.width,
+                                                       y: frame.minY + $0.y * frame.height))
+        }
+    }
+}
+
+/// One lazy geometry-only entry per arrangement editor; never caches eligibility.
+final class LockScreenWidgetPickerPositions {
+    final class Positions {
+        let frame: CGRect
+        let centers: [LockScreenWidgetCenter]
+
+        init(grid: LockScreenWidgetGrid) {
+            frame = grid.transform.displayFrame
+            let width = frame.width, height = frame.height
+            // Recover integer grid offsets before comparing squared display-point distance,
+            // avoiding floating-point asymmetry between equidistant normalized centers.
+            func distance(_ center: LockScreenWidgetCenter) -> Double {
+                let dx = ((center.x - 0.5) * width / LockScreenWidgetGrid.spacing).rounded()
+                let dy = ((center.y - 0.5) * height / LockScreenWidgetGrid.spacing).rounded()
+                return (dx * dx + dy * dy) * LockScreenWidgetGrid.spacing * LockScreenWidgetGrid.spacing
+            }
+            // Equal distance: lower X first, then lower Y (bottom-left/Y-up).
+            centers = grid.centers().filter { $0 != .init(x: 0.5, y: 0.5) }.sorted {
+                let a = distance($0), b = distance($1)
+                if a != b { return a < b }
+                if $0.x != $1.x { return $0.x < $1.x }
+                return $0.y < $1.y
+            }
+        }
+    }
+
+    private var cached: Positions?
+
+    func positions(for frame: CGRect) -> Positions? {
+        if let cached, cached.frame == frame { return cached }
+        guard let transform = LockScreenWidgetCanvasTransform(displayFrame: frame, canvasOrigin: .zero, scale: 1) else {
+            cached = nil
+            return nil
+        }
+        let positions = Positions(grid: LockScreenWidgetGrid(transform: transform))
+        cached = positions
+        return positions
     }
 }
 

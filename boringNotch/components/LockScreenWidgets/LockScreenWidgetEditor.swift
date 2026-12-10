@@ -24,6 +24,7 @@ final class LockScreenWidgetEditor: ObservableObject {
     private let save: (LockScreenWidgetConfiguration) throws -> Void
     private let display: () -> LockScreenWidgetDisplay?
     private var appearanceTask: Task<Void, Never>?
+    let pickerPositions = LockScreenWidgetPickerPositions()
 
     private struct Drag {
         let token: UUID

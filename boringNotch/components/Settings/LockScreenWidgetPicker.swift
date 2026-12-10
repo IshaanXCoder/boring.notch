@@ -16,12 +16,22 @@ enum LockScreenWidgetPicker {
         guard let result = editor.evaluate(token: token, center: center) else {
             return "Cannot add this widget. The provider or configuration changed. Please try again."
         }
-        guard result.eligible != nil else {
-            return "Cannot add at the display center: \(result.reasons.map(\.editorDescription).joined(separator: ", ")). Nothing was added or relocated."
+        if result.eligible != nil {
+            return editor.drop(token: token, center: center) ? nil :
+                (editor.error ?? "Cannot add this widget at the display center.")
         }
-        guard editor.drop(token: token, center: center) else {
-            return editor.error ?? "Cannot add this widget at the display center."
+        if let display = editor.selectedDisplay, display.isValid,
+           let positions = editor.pickerPositions.positions(for: display.frame) {
+            for candidate in positions.centers {
+                guard let fresh = editor.evaluate(token: token, center: candidate) else {
+                    return "Cannot add this widget. The provider or configuration changed. Please try again."
+                }
+                if fresh.eligible != nil {
+                    return editor.drop(token: token, center: candidate) ? nil :
+                        (editor.error ?? "Cannot add this widget at the selected position.")
+                }
+            }
         }
-        return nil
+        return "No space is available for this widget at the center or any grid position (display center: \(result.reasons.map(\.editorDescription).joined(separator: ", "))). Nothing was added or relocated."
     }
 }

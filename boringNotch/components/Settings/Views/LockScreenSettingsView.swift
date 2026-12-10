@@ -246,7 +246,7 @@ struct LockScreenSettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Add widget")
-                    .help("Choose a widget to add at the display center")
+                    .help("Choose a widget to add in the nearest available position")
                     .onHover { hovering in
                         guard hovering != addHovered else { return }
                         addHovered = hovering
@@ -447,7 +447,7 @@ struct LockScreenSettingsView: View {
             Divider()
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Use + to add at the display center. One placement per widget.")
+                    Text("Use + to add at the center or nearest available grid position. One placement per widget.")
                         .foregroundStyle(.secondary)
                     if let pickerError {
                         Label(pickerError, systemImage: "exclamationmark.triangle")
@@ -493,7 +493,7 @@ struct LockScreenSettingsView: View {
                     .disabled(added || editor.configuration?.enabled != true)
                     .accessibilityLabel("\(added ? "Already added" : "Add") \(offering.descriptor.title), \(variant.title)")
                     .accessibilityValue(added ? "Added" : "Not added")
-                    .help(added ? "Already placed. Move it or change its variant in the arrangement." : "Add at the display center")
+                    .help(added ? "Already placed. Move it or change its variant in the arrangement." : "Add at the center or nearest available grid position")
                     .padding(6)
                 }
             Text("\(offering.descriptor.title) · \(variant.title)").font(.headline)
