@@ -62,8 +62,191 @@ private final class PopoverSource: ExtensionTabControllerSource {
     }
 }
 
+private struct DesktopInputFixture: View {
+    var width: CGFloat
+    var height: CGFloat
+    var body: some View {
+        Color.black.frame(width: width, height: height).onTapGesture {}
+            .background { DesktopNotchInputRegion() }
+            .frame(width: 800, height: 400, alignment: .top)
+    }
+}
+
 @MainActor
 final class ExtensionTabInteractionTests: XCTestCase {
+    func testDesktopReservationPassesThroughOutsideMeasuredNotchAndRestoresExpandedInput() throws {
+        _ = NSApplication.shared
+        let panel = makePanel()
+        defer { panel.contentView = nil; panel.close() }
+        panel.setContentSize(NSSize(width: 800, height: 400))
+        let host = DesktopNotchHostingView(rootView: DesktopInputFixture(width: 200, height: 40))
+        host.sizingOptions = []
+        panel.contentView = host
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        let region = try XCTUnwrap(host.inputRegion)
+        func screenPoint(_ point: NSPoint) -> NSPoint {
+            panel.convertPoint(toScreen: host.convert(point, to: nil))
+        }
+        let outside = NSPoint(x: 20, y: 20)
+        let inside = host.convert(NSPoint(x: region.bounds.midX, y: region.bounds.midY), from: region)
+        host.inputEnabled = false
+        host.updateInputPolicy(at: screenPoint(inside))
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertNil(host.hitTest(host.convert(inside, to: host.superview)))
+        host.inputEnabled = true
+        host.updateInputPolicy(at: screenPoint(outside))
+        XCTAssertTrue(panel.ignoresMouseEvents, "reveal cannot enable the transparent menu-bar reservation")
+        XCTAssertNil(host.hitTest(host.convert(outside, to: host.superview)))
+        host.updateInputPolicy(at: screenPoint(inside))
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertNotNil(host.hitTest(host.convert(inside, to: host.superview)))
+        // Expansion keeps the native window reservation and makes the newly
+        // visible workspace/tab region interactive, without recreating the host.
+        host.rootView = DesktopInputFixture(width: 600, height: 320)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        let expandedRegion = try XCTUnwrap(host.inputRegion)
+        let expanded = host.convert(NSPoint(x: 50, y: 200), from: expandedRegion)
+        host.updateInputPolicy(at: screenPoint(expanded))
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertNotNil(host.hitTest(host.convert(expanded, to: host.superview)))
+        XCTAssertEqual(host.bounds.size, NSSize(width: 800, height: 400))
+        host.inputEnabled = false
+        host.updateInputPolicy(at: screenPoint(expanded))
+        XCTAssertTrue(panel.ignoresMouseEvents, "movement cannot reactivate a retiring host")
+        host.inputRegion = nil
+        host.inputEnabled = true
+        host.updateInputPolicy(at: screenPoint(expanded))
+        XCTAssertTrue(panel.ignoresMouseEvents, "detached regions fail closed")
+    }
+
+    func testDesktopWindowMovementRefreshesStationaryPointerPolicyAndScopesObserver() throws {
+        weak var releasedHost: DesktopNotchHostingView<DesktopInputFixture>?
+        try autoreleasepool {
+            _ = NSApplication.shared
+            let panel = makePanel()
+            let replacement = makePanel()
+            defer {
+                panel.contentView = nil
+                replacement.contentView = nil
+                panel.close()
+                replacement.close()
+            }
+            for window in [panel, replacement] {
+                window.setContentSize(NSSize(width: 800, height: 400))
+            }
+            let host = DesktopNotchHostingView(rootView: DesktopInputFixture(width: 200, height: 40))
+            host.sizingOptions = []
+            panel.contentView = host
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            let region = try XCTUnwrap(host.inputRegion)
+            let inside = host.convert(NSPoint(x: region.bounds.midX, y: region.bounds.midY), from: region)
+            let insideWindow = host.convert(inside, to: nil)
+            let outsideWindow = host.convert(NSPoint(x: 20, y: 20), to: nil)
+            let pointer = NSEvent.mouseLocation
+            @MainActor func move(_ window: NSWindow, beneath point: NSPoint) {
+                window.setFrameOrigin(NSPoint(x: pointer.x - point.x, y: pointer.y - point.y))
+            }
+            // No new layout, pointer event or explicit policy refresh after moving.
+            move(panel, beneath: insideWindow)
+            XCTAssertFalse(panel.ignoresMouseEvents, "visible notch moved beneath stationary pointer")
+            move(panel, beneath: outsideWindow)
+            XCTAssertTrue(panel.ignoresMouseEvents, "transparent reservation must pass through immediately")
+            move(panel, beneath: insideWindow)
+            XCTAssertFalse(panel.ignoresMouseEvents)
+            host.inputEnabled = false
+            move(panel, beneath: outsideWindow)
+            move(panel, beneath: insideWindow)
+            XCTAssertTrue(panel.ignoresMouseEvents, "movement must not reactivate suppressed input")
+
+            // Reattachment must remove the old window's observer, not accumulate it.
+            panel.contentView = nil
+            replacement.contentView = host
+            host.inputEnabled = true
+            move(replacement, beneath: outsideWindow)
+            replacement.ignoresMouseEvents = false
+            move(panel, beneath: outsideWindow)
+            NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: panel)
+            XCTAssertFalse(replacement.ignoresMouseEvents, "old window must not refresh the reattached host")
+            move(replacement, beneath: insideWindow)
+            move(replacement, beneath: outsideWindow)
+            XCTAssertTrue(replacement.ignoresMouseEvents)
+            move(replacement, beneath: insideWindow)
+            XCTAssertFalse(replacement.ignoresMouseEvents)
+            releasedHost = host
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertNil(releasedHost, "observers and event monitors must not retain detached hosts")
+    }
+
+    func testDesktopInputSensorMeasuresContentNotWindowReservation() throws {
+        _ = NSApplication.shared
+        let panel = makePanel()
+        defer { panel.contentView = nil; panel.close() }
+        panel.setContentSize(NSSize(width: 800, height: 400))
+        let host = DesktopNotchHostingView(rootView:
+            Color.black.frame(width: 220, height: 38)
+                .background { DesktopNotchInputRegion() }
+                .frame(width: 800, height: 400, alignment: .top))
+        host.sizingOptions = []
+        panel.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        let region = try XCTUnwrap(host.inputRegion)
+        XCTAssertEqual(region.bounds.width, 220, accuracy: 0.1)
+        XCTAssertEqual(region.bounds.height, 38, accuracy: 0.1)
+        XCTAssertEqual(host.bounds.width, 800, accuracy: 0.1)
+    }
+
+    func testHostWithdrawalRestoresNativeInputPolicyOnFreshDesktopMount() throws {
+        _ = NSApplication.shared
+        let retiring = makePanel()
+        let restored = makePanel()
+        let child = makeChild()
+        defer {
+            child.close()
+            retiring.contentView = nil; retiring.close()
+            restored.contentView = nil; restored.close()
+        }
+        retiring.becomesKeyOnlyIfNeeded = false
+        restored.becomesKeyOnlyIfNeeded = false
+        let oldOwner = try XCTUnwrap(retiring.contentView)
+        retiring.extensionTabInput.mount(oldOwner, in: retiring)
+        retiring.addChildWindow(child, ordered: .above)
+        child.orderBack(nil)
+        XCTAssertTrue(retiring.extensionTabInput.keepsNotchOpen)
+
+        PassiveNotchHandoffs.disableDesktopInput(in: retiring) {
+            retiring.extensionTabInput.suppress()
+        }
+        XCTAssertTrue(retiring.ignoresMouseEvents)
+        XCTAssertTrue(retiring.contentView === oldOwner)
+        retiring.extensionTabInput.mount(oldOwner, in: retiring)
+        XCTAssertFalse(retiring.extensionTabInput.allowsKey(in: retiring),
+                       "retained SwiftUI/native updates cannot restore a suppressed scope")
+        XCTAssertFalse(child.isVisible)
+        XCTAssertNil(child.parent)
+        XCTAssertFalse(retiring.extensionTabInput.allowsKey(in: retiring))
+        XCTAssertFalse(retiring.extensionTabInput.keepsNotchOpen)
+        XCTAssertFalse(retiring.becomesKeyOnlyIfNeeded)
+
+        let newOwner = try XCTUnwrap(restored.contentView)
+        restored.extensionTabInput.mount(newOwner, in: restored)
+        // Late teardown of the retiring host cannot revoke the new host's scope.
+        retiring.extensionTabInput.withdraw()
+        retiring.extensionTabInput.unmount(oldOwner)
+        XCTAssertTrue(restored.extensionTabInput.allowsKey(in: restored))
+        XCTAssertTrue(restored.becomesKeyOnlyIfNeeded)
+        XCTAssertFalse(restored.ignoresMouseEvents)
+        XCTAssertFalse(restored.extensionTabInput.keepsNotchOpen,
+                       "Restoring native input must not manufacture an interaction hold")
+        restored.extensionTabInput.withdraw()
+        XCTAssertFalse(restored.becomesKeyOnlyIfNeeded)
+    }
+
     func testRealNativePopoverHoldsOnlyItsAnchorAndSignalsDismissal() throws {
         _ = NSApplication.shared
         let panel = makePanel()
@@ -98,8 +281,13 @@ final class ExtensionTabInteractionTests: XCTestCase {
         registry.replace(providerID: "independent", tabs: [.init(id: "compose", title: "Compose", symbol: "pencil")], source: source)
         let id = ExtensionTabID(providerID: "independent", localID: "compose")
         let panel = makePanel()
-        panel.contentView = NSHostingView(rootView: ExtensionTabContent(id: id, displayID: "test", registry: registry)
-            .frame(width: 320, height: 128))
+        panel.setContentSize(NSSize(width: 800, height: 400))
+        let host = DesktopNotchHostingView(rootView: ExtensionTabContent(id: id, displayID: "test", registry: registry)
+            .frame(width: 320, height: 128)
+            .background { DesktopNotchInputRegion() }
+            .frame(width: 800, height: 400, alignment: .top))
+        host.sizingOptions = []
+        panel.contentView = host
         defer { panel.contentView = nil; panel.close() }
         XCTAssertTrue(settle { source.requests == 1 && panel.extensionTabInput.allowsKey(in: panel) })
         XCTAssertFalse(panel.extensionTabInput.keepsNotchOpen)

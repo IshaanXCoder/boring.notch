@@ -18,6 +18,7 @@ final class BoringViewModel: NSObject, ObservableObject {
     let dropInteraction = DropInteractionState()
 
     @Published private(set) var notchState: NotchState = .closed
+    @Published var isRetiringDesktop = false
 
     var cancellables: Set<AnyCancellable> = []
 
@@ -174,7 +175,7 @@ final class BoringViewModel: NSObject, ObservableObject {
 
     @discardableResult
     func open() -> Bool {
-        guard !coordinator.firstLaunch, notchState != .open else { return false }
+        guard !isRetiringDesktop, !coordinator.firstLaunch, notchState != .open else { return false }
 
         self.notchSize = openNotchSize
         self.notchState = .open
@@ -187,7 +188,7 @@ final class BoringViewModel: NSObject, ObservableObject {
 
     func close() {
         // Do not close while a share picker or sharing service is active
-        if SharingStateManager.shared.preventNotchClose {
+        if !isRetiringDesktop && SharingStateManager.shared.preventNotchClose {
             return
         }
         // The camera is on-demand: the notch closing always ends capture.

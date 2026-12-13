@@ -16,6 +16,11 @@ fi
 activity_dir="$repo_dir/boringNotch/components/LiveActivities"
 xcrun swiftc -D DEBUG -swift-version 5 -parse-as-library \
     "$example_dir/smoke-install.swift" \
+    "$repo_dir/boringNotch/components/LockScreenWidgets/WidgetAppearance.swift" \
+    "$repo_dir/boringNotch/components/LockScreenWidgets/LockScreenWidgetAppearance.swift" \
+    "$repo_dir/boringNotch/components/LockScreenWidgets/LockScreenWidgetDescriptor.swift" \
+    "$repo_dir/boringNotch/components/LockScreenWidgets/LockScreenWidgetRegistry.swift" \
+    "$repo_dir/boringNotch/components/LockScreenWidgets/LockScreenWidgetMount.swift" \
     "$activity_dir"/Core/*.swift \
     "$activity_dir/LiveActivityCenter.swift" \
     "$activity_dir"/Extensions/*.swift \

@@ -328,6 +328,37 @@ Disable immediately withdraws the extension's activities and tabs and destroys i
 
 Native extensions execute **inside the Boring Notch process** and share its sandbox, permissions, and crash fate. This is a trusted native plugin model, not a per-extension security sandbox. Publisher checks gate entry; they do not isolate a loaded extension. The host's library-validation exception allows independently signed publishers while keeping its other hardened-runtime and sandbox settings. Untrusted extension execution would require a separate-process transport and a different UI boundary.
 
+### Debug-only loading diagnostics
+
+To diagnose an OS loading refusal, set `BN_EXTENSION_LOAD_DIAGNOSTICS=1` in the **Debug host's** Xcode scheme (Run → Arguments → Environment Variables), then fully stop/relaunch it yourself. This is separate from `BN_ALLOW_DEVELOPMENT_EXTENSIONS=1`: diagnostics do not approve code, change signing, remove quarantine, or relax the production notarization requirement. Both switches are absent from Release behavior.
+
+The `extension-loading` OSLog category under subsystem `theboringteam.boringnotch` records notice-level phase boundaries for enable, staging, commit, runtime signature verification, `dlopen`, symbol resolution and instance creation. An `attempt` UUID links enable/load work, or staging on the detached task through commit/runtime on the main actor. A later enable click gets a new UUID. `enable success` / `enable failed` is the enable result; scope `returned=true` only means the scope returned (including a handled failure or cancellation). The last begin without its corresponding result helps locate a blocked operation, including the diagnostic signing-metadata reads themselves.
+
+Staged and installed bundle/executable checks report only quarantine **presence and errno** (a zero-size `getxattr` query; no payload read), real signing Team ID and code-directory hash, separately from the synthetic development publisher. Signature API results include numeric OSStatus and `SecCopyErrorMessageString`. Failed `dlopen` captures `dlerror()` immediately, then logs only allowlisted reason phrases: raw dyld errors can contain paths and personal signing subjects. Unrecognized errors are marked unclassified, not printed. No bundle paths, certificate subjects, media or raw xattrs are logged. Host Security APIs report the running host's signed sandbox and disable-library-validation entitlements, or absent/error; this is not proof of OS execution approval or every effective kernel/runtime flag.
+
+The opted-in Debug host also reports `Bundle.main` configuration for `LSFileQuarantineEnabled` (presence only) and `LSFileQuarantineExcludedPathPatterns` (presence and array count only, never patterns or malformed values). The existing running-host entitlement query additionally reports `com.apple.security.files.quarantine` as a Boolean or absent, never an arbitrary entitlement payload. Configuration presence is not an effective process-policy determination.
+
+Install-time quarantine localization adds **xattr-only** observations (no new signing queries), in order:
+
+- `source.beforePrepare`: chosen ZIP or direct bundle, before `ExtensionArchive.prepare`.
+- `extract.root.parent.beforeCreate`, then `extract.root.ancestor2.beforeCreate` etc.: actual temporary extraction root's lexical parent chain, before root creation (ZIP only), bounded to 16 ancestors or filesystem root; stop on EACCES/EPERM. These are role labels only, without paths or symlink resolution. All probes use size-only, no-follow xattr queries inside the opted-in host.
+- `extract.root.afterCreate`: temporary extraction root immediately after Foundation directory creation (ZIP only).
+- `extract.firstDirectory.afterCreate` or `extract.firstParent.afterCreate`: first non-metadata directory creation call, including implicit parents; the latter may observe an existing root/parent.
+- `extract.firstFile.afterOpen.beforeWrite`: first non-metadata file immediately after successful `Darwin.open(O_CREAT | O_EXCL)`, before any content writes; `extract.firstFile.afterWrite` checks the same file after streaming and permissions, before close. These are bounded first-entry probes, not necessarily the executable.
+- `prepared.bundle.beforeCopy` and `prepared.executable.beforeCopy`: after prepare and inspection, before staging copy (also used for direct bundles, which are not extracted).
+- `stage.copy begin` / `stage.copy end success=…`: bracket Foundation `copyItem`; `stage.copy.bundle.afterCopy` and `stage.copy.executable.afterCopy` immediately observe a successful copy before staged inspection/signing. Existing staged/installed metadata checks remain unchanged.
+
+Presence already at `afterOpen.beforeWrite` localizes attachment to creation or earlier, rather than streamed content writes or staging copy. An absent→present transition brackets the first **observed** attachment, not necessarily the exact OS action: quarantine can attach asynchronously, and first-entry probes do not sample every file. `unknown`/errno is not absence. To diagnose installation, start capture before **one user-initiated ZIP install/update**, not only an enable of an already-installed bundle; use the original affected source and signed sandboxed Debug host with the same trust settings. Retain that attempt UUID through extraction, copy and runtime results, then disable diagnostics. Do not remove quarantine or re-sign to reproduce.
+
+Retrieve only this trace in Console.app using the subsystem and category above, or use:
+
+```sh
+/usr/bin/log show --last 10m --style compact \
+  --predicate 'subsystem == "theboringteam.boringnotch" AND category == "extension-loading"'
+```
+
+For live capture, substitute `stream --style compact` for `show --last 10m --style compact`. Start capture before **one** enable attempt, retain the matching attempt UUID, then unset the diagnostic switch. Logs are opt-in but notice-level and may persist in the system log store. Automated package checks and unsigned app builds cannot reproduce the signed sandboxed host's Gatekeeper boundary; no automatic prompt reproduction is performed.
+
 ## ABI and lifecycle
 
 [extension-api.h](extension-api.h) is the binary contract. All calls and callbacks run on the main thread. No Swift generics or host application types cross it.
@@ -376,7 +407,20 @@ The first returns a borrowed, null-terminated UTF-8 snapshot, valid until the ne
 
 Omit `expiresAt` for a persistent activity and `displays` for all eligible displays. `relevance` is `passive`, `active` (default), or `timeSensitive`; the host maps these below system notifications and reserves system interrupts for the app. Each snapshot contains at most 16 unique local IDs; IDs are 1–100 ASCII letters/digits/dots/underscores/hyphens, starting with a letter or digit. Labels are required and bounded to 256 UTF-8 bytes.
 
-Optional `surface` is `desktop` (default) or `lockScreen`. A lock-screen activity renders only in the host's separate, noninteractive secure window. Desktop activities and the opened workspace never appear there, regardless of the “Show notch on lock screen” preference; that preference supplies an empty shape when no locked activity exists. Locked content disappears during sleep, inactive sessions, or withdrawal, and returns when eligible. Publishers decide which content is suitable for a locked Mac. Ordinary activities remain registered through lock transitions and retain their desktop selection.
+Optional `surface` is `desktop` (default) or `lockScreen`. A lock-screen activity renders only in the host's separate, noninteractive secure top-notch window. “Show notch on lock screen” (default off) gates the entire app-drawn top notch, including eligible lock-screen activities; it does not change the physical camera cutout or standalone widget enablement. With the preference on, eligible activity content takes precedence; an empty surface shows a decorative, noninteractive lock icon outside the camera clearance. Desktop activities and the opened workspace never appear there. Hiding the top host does not unregister activities, restart their lifetimes or destroy plugin state.
+
+The top host requires a locked, awake, active session. Transitions run per display, close then open:
+
+- **Lock:** an open desktop notch first closes, with its input already withdrawn; a closed or missing one is removed at once. The top host then mounts unseen, measures its final layout, appears at the closed notch shape and expands its sides.
+- **Unlock:** session state becomes unlocked immediately, so publishers are never delayed by the animation. The top host retracts its sides to the closed shape and closes. Only then is the desktop notch recreated, and its activity sides expand from the same closed shape.
+
+Only the side allocation animates; activity content keeps its size and the camera clearance stays fixed. Reduce Motion and the preference being off skip these animations. Sleep, session inactivity, display changes, a rapid relock and cleanup cancel them immediately. Ordinary reconciliation never replays the entrance.
+
+While retracting on unlock, the top host keeps rendering the activity it already showed. It does not construct new content or select a different activity. It closes immediately if the publisher ends the activity, changes its surface or displays, lets it expire, or is removed.
+
+Standalone widgets retain their separate entrance/exit animations and authorized built-in music interaction. Lock handling preserves extension/session callbacks → desktop retirement → secure hosting; unlock preserves extension callbacks while secure content exists → secure retirement → desktop restoration. No desktop ContentView is delegated into the secure context, and these separate windows do not promise a seamless desktop-to-lock morph: the lock event arrives after the system has locked, and the OS may hide the desktop notch before its close is visible. Physical SkyLight, animation and input behavior remains manually unverified.
+
+Publishers decide which content is suitable for a locked Mac. Ordinary activities remain registered through lock transitions and retain their desktop selection.
 
 The verified manifest ID supplies the namespace. A bundle cannot claim another provider's namespace through this publication API. Keep the local ID stable while updating progress. Remove it from the next snapshot to end it; return `{"activities":[]}` to withdraw everything. Notify with `activities.changed` whenever descriptors or membership change. Invalid snapshots withdraw that provider's activities and report an error without clearing other providers.
 

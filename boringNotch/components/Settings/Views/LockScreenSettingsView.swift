@@ -68,6 +68,8 @@ struct LockScreenSettingsView: View {
                 Defaults.Toggle(key: .showOnLockScreen) {
                     Text("Show notch on lock screen")
                 }
+                Text("Show a passive top notch with eligible lock-screen activities, or a decorative lock icon when empty. Turning this off hides the app-drawn top notch, not the camera cutout or standalone widgets.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section {
                 Toggle("Enable lock screen widgets", isOn: Binding(
@@ -75,7 +77,7 @@ struct LockScreenSettingsView: View {
                     .disabled(editor.configuration == nil)
                 Text("Arrange widget previews for the selected display. This editor does not reproduce the system lock screen.")
                     .font(.caption).foregroundStyle(.secondary)
-                if let error = editor.error {
+                if editor.configuration?.enabled != true, let error = editor.error {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.red).font(.caption)
                 }
@@ -308,6 +310,9 @@ struct LockScreenSettingsView: View {
             if let hover = editor.hover {
                 Text(hover.reasons.isEmpty ? "Valid position" : hover.reasons.map(\.editorDescription).joined(separator: ", "))
                     .font(.caption).foregroundStyle(hover.eligible == nil ? .red : .green)
+            } else if let error = editor.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red).font(.caption)
             }
         }
     }

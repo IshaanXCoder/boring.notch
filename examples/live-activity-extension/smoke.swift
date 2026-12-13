@@ -23,9 +23,17 @@ struct ExtensionSmoke {
             }
         }
         defer { runtime.stop() }
-        try require(runtime.manifest.capabilities == ["liveActivities", "tabs", "sneakPeeks"], "capability manifest")
+        try require(runtime.manifest.capabilities == ["liveActivities", "tabs", "sneakPeeks", "lockScreenWidgets"], "capability manifest")
         try require(try runtime.sneakPeekSnapshot().sequence == 0 && runtime.sneakPeekSnapshot().sneakPeek == nil,
                     "real runtime starts with no peek")
+        let widgetSnapshot = try runtime.lockScreenWidgetSnapshot()
+        guard let widget = widgetSnapshot.lockScreenWidgets.first else { throw SmokeFailure.failed("runtime widget publication") }
+        let widgetContext = LockScreenWidgetContext(variantID: "compact", purpose: .preview, displayID: nil,
+            contentSize: .init(width: 220, height: 100), appearance: .default)
+        guard let widgetController = runtime.lockScreenWidgetController(id: "focus-timer", context: widgetContext, expected: widget) else {
+            throw SmokeFailure.failed("runtime widget factory")
+        }
+        try require(widgetController.title == "Focus running · 25:00", "signed runtime widget bridge")
         let tabRegistry = ExtensionTabRegistry()
         let tabs = try runtime.tabSnapshot()
         try require(tabs.tabs.count == 1 && tabs.tabs.first?.title == "Focus", "native tab publication")
@@ -51,6 +59,7 @@ struct ExtensionSmoke {
         try require(runtime.tabController(id: "missing", context: regularContext) == nil, "unknown tab rejected")
         try verifyLegacyAndInvalidContexts(bundle: bundle)
         try verifyPeekLifecycle(bundle: bundle)
+        try verifyWidgetLifecycle(bundle: bundle)
         let tabHost = makeTabHost(id: tabID, registry: tabRegistry, presentation: .regular)
         let compactTabHost = makeTabHost(id: tabID, registry: tabRegistry, presentation: .compact)
         defer { tabHost.window.close(); compactTabHost.window.close() }
@@ -134,6 +143,9 @@ struct ExtensionSmoke {
         try require(try runtime.activitySnapshot().activities.isEmpty, "stopped runtime has no activities")
         try require(try runtime.tabSnapshot().tabs.isEmpty, "stopped runtime has no tabs")
         try require(try runtime.sneakPeekSnapshot().sneakPeek == nil, "stopped runtime has no peek")
+        try require(try runtime.lockScreenWidgetSnapshot().lockScreenWidgets.isEmpty, "stopped runtime has no widgets")
+        widgetController.view.layoutSubtreeIfNeeded()
+        try require(widgetController.title == "No timer", "runtime destroy leaves retained widget inert")
         firstTab.view.layoutSubtreeIfNeeded()
         secondTab.view.layoutSubtreeIfNeeded()
         tabRegistry.remove(providerID: runtime.manifest.id)
@@ -329,6 +341,112 @@ struct ExtensionSmoke {
         second.view.layoutSubtreeIfNeeded()
         try require(PeekCommands.values == beforeDestroy && firstLabel.stringValue == "Focus finished",
                     "destroy cancels pending withdrawal and retained models stay safe/inert")
+    }
+
+    @MainActor
+    private static func verifyWidgetLifecycle(bundle: URL) throws {
+        typealias Command = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, Double) -> Void
+        typealias Create = @convention(c) (UnsafeMutableRawPointer?, Command) -> UnsafeMutableRawPointer?
+        typealias Destroy = @convention(c) (UnsafeMutableRawPointer) -> Void
+        typealias Update = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<UInt8>, Int) -> Void
+        typealias Event = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
+        typealias Snapshot = @convention(c) (UnsafeMutableRawPointer) -> UnsafePointer<CChar>?
+        typealias Factory = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
+        guard let executable = Bundle(url: bundle)?.executableURL,
+              let handle = dlopen(executable.path, RTLD_NOW | RTLD_LOCAL) else {
+            throw SmokeFailure.failed("widget exports unavailable")
+        }
+        // Intentionally keep Swift code loaded, including after controller release.
+        let create: Create = try symbol("bn_extension_create_v1", in: handle)
+        let destroy: Destroy = try symbol("bn_extension_destroy_v1", in: handle)
+        let update: Update = try symbol("bn_extension_update_v1", in: handle)
+        let event: Event = try symbol("bn_extension_event_v1", in: handle)
+        let snapshot: Snapshot = try symbol("bn_extension_lock_screen_widgets_v1", in: handle)
+        let factory: Factory = try symbol("bn_extension_lock_screen_widget_view_v1", in: handle)
+        PeekCommands.values = []
+        guard let instance = create(nil, { _, name, _ in
+            if let name { MainActor.assumeIsolated { PeekCommands.values.append(String(cString: name)) } }
+        }) else { throw SmokeFailure.failed("widget create") }
+        var destroyed = false
+        defer { if !destroyed { destroy(instance) } }
+        func send(_ name: String) { name.withCString { event(instance, $0) } }
+        func publication() throws -> LockScreenWidgetSnapshot {
+            guard let pointer = snapshot(instance) else { throw SmokeFailure.failed("widget publication") }
+            let count = strnlen(pointer, 65_537)
+            try require(count <= 65_536, "bounded widget publication")
+            let value = try JSONDecoder().decode(LockScreenWidgetSnapshot.self, from: Data(bytes: pointer, count: count))
+            try value.validate()
+            return value
+        }
+        func controller(_ json: String, id: String = "focus-timer") -> NSViewController? {
+            guard let pointer = id.withCString({ id in json.withCString { factory(instance, id, $0) } }) else { return nil }
+            return Unmanaged<NSViewController>.fromOpaque(pointer).takeRetainedValue()
+        }
+        let initial = try publication()
+        try require(initial.lockScreenWidgets.count == 1 && initial.lockScreenWidgets[0].variants.count == 1,
+                    "one stable widget and variant, valid publication limits")
+        try require(PeekCommands.values.isEmpty, "no callback during create")
+        // Explicit sample-only exception works before updates, with missing, older,
+        // future and advertised support; production providers must require v1.
+        for json in ["{}", #"{"lockScreenWidgetVersion":0}"#, #"{"lockScreenWidgetVersion":2}"#, #"{"lockScreenWidgetVersion":1}"#] {
+            Array(json.utf8).withUnsafeBufferPointer { update(instance, $0.baseAddress!, $0.count) }
+            try require(try publication() == initial, "documented local unadvertised-host exception")
+        }
+        let base = #"{"variantID":"compact","purpose":"preview","displayID":null,"contentSize":{"width":220,"height":100},"appearance":{"material":"blur","tint":{"red":0.2,"green":0.4,"blue":0.8,"alpha":0.3}},"future":true}"#
+        let secure = base.replacingOccurrences(of: "preview", with: "lockScreen")
+            .replacingOccurrences(of: "null", with: #""00000000-0000-0000-0000-000000000001""#)
+        guard let first = controller(base), let second = controller(secure) else {
+            throw SmokeFailure.failed("preview/secure widget controllers")
+        }
+        try require(first !== second && first.view !== second.view && first.preferredContentSize == CGSize(width: 220, height: 100),
+                    "fresh +1 independent full-size widget controllers")
+        try require(first.title == "Focus running · 25:00" && second.title == first.title, "existing auto-start unchanged")
+        for (preset, effective) in [("5", 5), ("11", 11), ("19", 19), ("null", 11)] {
+            let json = base.replacingOccurrences(of: #""material":"blur""#, with: #""liquidGlassVariant":\#(preset),"material":"clear""#)
+            let mount = controller(json)
+            try require(mount?.view.identifier?.rawValue == "focus-widget-\(effective)", "named/default effective appearance consumed")
+        }
+        var invalid = ["{}", String(repeating: " ", count: 65_537),
+                       base.replacingOccurrences(of: #""displayID":null,""#, with: ""),
+                       base.replacingOccurrences(of: "preview", with: "lockScreen")]
+        for (from, to) in [("compact", "other"), ("preview", "desktop"), ("220", "219"), ("100", "0"),
+                           ("220", "1e999"), ("null", #""not-uuid""#), ("null", "3"),
+                           (#""blur""#, #""glass""#), ("0.3", "1.1"), ("0.3", "true"),
+                           (#""red":0.2,""#, "")] {
+            invalid.append(base.replacingOccurrences(of: from, with: to))
+        }
+        for preset in ["0", "20", "5.5", "true", #""5""#] {
+            invalid.append(base.replacingOccurrences(of: #""material":"blur""#, with: #""liquidGlassVariant":\#(preset),"material":"blur""#))
+        }
+        for json in invalid { try require(controller(json) == nil, "invalid full widget context rejected") }
+        try require(controller(base, id: "missing") == nil, "unknown widget rejected")
+        var badUTF8 = Array(base.utf8).map { CChar(bitPattern: $0) }
+        badUTF8[1] = -1
+        badUTF8.append(0)
+        let badPointer = "focus-timer".withCString { id in badUTF8.withUnsafeBufferPointer { factory(instance, id, $0.baseAddress!) } }
+        try require(badPointer == nil, "invalid UTF8 rejected")
+        let callbacks = PeekCommands.values
+        send("example.focus.advance")
+        try require(first.title == "Focus running · 01:00" && second.title == first.title, "live shared countdown without remount")
+        try require(PeekCommands.values == callbacks && (try publication()) == initial, "zero per-tick catalogue callbacks/publication changes")
+        send("example.focus.togglePause")
+        let pausedTitle = first.title
+        try require(pausedTitle?.hasPrefix("Focus paused · ") == true && second.title == pausedTitle, "paused retained time")
+        let remount = controller(base)
+        try require(remount !== first && remount?.title == first.title, "fresh remount retains plugin model")
+        send("example.focus.advance")
+        try require(first.title == pausedTitle, "paused ticks do not count down")
+        send("example.focus.end")
+        try require(first.title == "No timer" && second.title == "No timer" && remount?.title == "No timer", "inactive hides retained seconds")
+        send("example.focus.start")
+        let beforeDestroy = PeekCommands.values
+        destroy(instance)
+        destroyed = true
+        first.view.layoutSubtreeIfNeeded()
+        second.view.layoutSubtreeIfNeeded()
+        remount?.view.layoutSubtreeIfNeeded()
+        try require(first.title == "No timer" && PeekCommands.values == beforeDestroy, "surviving widget models safe/inert after destroy")
+        print("PASS: standalone widget publication, local support exception, full context rejection, appearance presets, independent controllers, shared live/paused/inactive state, remount and teardown")
     }
 
     private static func symbol<T>(_ name: String, in handle: UnsafeMutableRawPointer) throws -> T {

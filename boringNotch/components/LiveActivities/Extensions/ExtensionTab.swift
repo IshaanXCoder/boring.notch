@@ -24,6 +24,7 @@ final class ExtensionTabInputScope {
     private var observations = Set<AnyCancellable>()
     private var popovers: [ObjectIdentifier: WeakPopover] = [:]
     private var wasKeepingOpen = false
+    private var isSuppressed = false
 
     private final class WeakPopover {
         weak var value: NSPopover?
@@ -51,6 +52,7 @@ final class ExtensionTabInputScope {
     }
 
     func mount(_ view: NSView, in panel: NSPanel) {
+        guard !isSuppressed else { return }
         guard owner !== view || self.panel !== panel else { return }
         if let owner { unmount(owner) }
         owner = view
@@ -62,6 +64,17 @@ final class ExtensionTabInputScope {
         panel.becomesKeyOnlyIfNeeded = true
         observeInteractions(in: panel)
         interactionDidChange()
+    }
+
+    /// Terminal for this retiring host; later SwiftUI updates cannot restore input.
+    func suppress() {
+        isSuppressed = true
+        withdraw()
+    }
+
+    /// Synchronous host withdrawal, including anchored native presentations.
+    func withdraw() {
+        if let owner { unmount(owner) }
     }
 
     func unmount(_ view: NSView) {

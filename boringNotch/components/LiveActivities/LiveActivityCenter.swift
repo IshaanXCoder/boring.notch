@@ -61,11 +61,34 @@ final class LiveActivityCenter: ObservableObject {
     private var content: [LiveActivityID: AnyNotchLiveActivity] = [:]
     private var owners: [LiveActivityID: UUID] = [:]
     private var subscription: AnyCancellable?
+    private var eligibilitySubscription: AnyCancellable?
+    private let retirementChanges = PassthroughSubject<Void, Never>()
+
+    /// Synchronous invalidation barrier for native outgoing secure hosts. Unlike
+    /// SwiftUI observation, this detaches revoked content before teardown returns.
+    func observeRetirementEligibility(_ observer: @escaping () -> Void) -> AnyCancellable {
+        retirementChanges.sink { observer() }
+    }
+
+    private func retirementEligibilityChanged() { retirementChanges.send() }
+
+    func retirementOwner(for id: LiveActivityID) -> UUID? { owners[id] }
+
+    func canRetire(_ id: LiveActivityID, owner: UUID, on displayID: String) -> Bool {
+        owners[id] == owner && content[id] != nil &&
+            service.snapshot(in: LiveActivityContext(displayID: displayID, surface: .lockScreen))
+                .activities.contains { $0.id == id }
+    }
 
     init(service: LiveActivityService? = nil) {
         self.service = service ?? LiveActivityService()
         subscription = self.service.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
+        }
+        // Service entries have already changed when revision emits (although
+        // the @Published revision itself still contains its previous value).
+        eligibilitySubscription = self.service.$revision.sink { [weak self] _ in
+            self?.retirementEligibilityChanged()
         }
     }
 
@@ -94,6 +117,7 @@ final class LiveActivityCenter: ObservableObject {
         try registration.update(activity.descriptor)
         guard owners[activity.descriptor.id] == owner else { return }
         content[activity.descriptor.id] = AnyNotchLiveActivity(activity)
+        retirementEligibilityChanged()
         objectWillChange.send()
     }
 
@@ -101,6 +125,7 @@ final class LiveActivityCenter: ObservableObject {
         guard owners[id] == owner else { return }
         content.removeValue(forKey: id)
         if unregister { owners.removeValue(forKey: id) }
+        retirementEligibilityChanged()
         objectWillChange.send()
     }
 }

@@ -16,7 +16,10 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
     let height: CGFloat
     let maximumWidth: CGFloat
     let clearance: CGFloat
+    let isExpanded: Bool
+    let collapsedWidth: CGFloat?
     let onWidthChange: (CGFloat) -> Void
+    let onLayoutReady: (CGFloat) -> Void
     private let leading: Leading
     private let trailing: Trailing
 
@@ -33,7 +36,10 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         height: CGFloat,
         maximumWidth: CGFloat,
         clearance: CGFloat = 8,
+        isExpanded: Bool = true,
+        collapsedWidth: CGFloat? = nil,
         onWidthChange: @escaping (CGFloat) -> Void = { _ in },
+        onLayoutReady: @escaping (CGFloat) -> Void = { _ in },
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
     ) {
@@ -42,7 +48,10 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         self.height = height
         self.maximumWidth = maximumWidth
         self.clearance = clearance
+        self.isExpanded = isExpanded
+        self.collapsedWidth = collapsedWidth
         self.onWidthChange = onWidthChange
+        self.onLayoutReady = onLayoutReady
         self.leading = leading()
         self.trailing = trailing()
     }
@@ -58,6 +67,10 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         )
     }
 
+    private var expandedWidth: CGFloat {
+        metrics.sideWidth > 0 ? metrics.width : (collapsedWidth ?? metrics.width)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             region(.leading, alignment: .leading, content: leading)
@@ -70,11 +83,16 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
             region(.trailing, alignment: .trailing, content: trailing)
         }
         .fixedSize()
+        // The transparent protected center keeps its full camera clearance.
+        // Only the silhouette's allocation contracts to the desktop idle base;
+        // provider pixels retain their size and independent side clips.
+        .frame(width: isExpanded ? expandedWidth : (collapsedWidth ?? metrics.protectedWidth))
         .background {
             GeometryReader { geometry in
                 Color.clear.preference(
                     key: ActivityHostWidthKey.self,
-                    value: geometry.size.width
+                    value: ActivityHostLayout(width: geometry.size.width, finalWidth: expandedWidth,
+                                              isMeasured: measurement?.id == contentID)
                 )
             }
         }
@@ -90,7 +108,16 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
             guard nextMeasurement != measurement else { return }
             measurement = nextMeasurement
         }
-        .onPreferenceChange(ActivityHostWidthKey.self, perform: onWidthChange)
+        .onPreferenceChange(ActivityHostWidthKey.self) { layout in
+            let width = layout.width
+            onWidthChange(width)
+            // The first preference can describe the unmeasured zero-side host.
+            // Secure entry needs the subsequent layout's final ideal width,
+            // even while its actual side frames remain collapsed.
+            if layout.isMeasured, layout.finalWidth == expandedWidth {
+                onLayoutReady(layout.finalWidth)
+            }
+        }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: metrics.sideWidth)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: contentID)
         .transaction { transaction in
@@ -126,7 +153,7 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
                 .id(contentID)
                 .transition(.opacity)
         }
-        .frame(width: metrics.sideWidth, height: metrics.height, alignment: alignment)
+        .frame(width: isExpanded ? metrics.sideWidth : 0, height: metrics.height, alignment: alignment)
         .clipped()
         // Keep providers measurable, but reveal them with the sideWidth
         // animation instead of exposing opaque icons on the first measurement.
@@ -204,10 +231,19 @@ private struct ActivityIdealWidthsKey: PreferenceKey {
     }
 }
 
-private struct ActivityHostWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
+private struct ActivityHostLayout: Equatable {
+    var width: CGFloat = 0
+    var finalWidth: CGFloat = 0
+    var isMeasured = false
+}
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+private struct ActivityHostWidthKey: PreferenceKey {
+    static var defaultValue: ActivityHostLayout { ActivityHostLayout() }
+
+    static func reduce(value: inout ActivityHostLayout, nextValue: () -> ActivityHostLayout) {
+        let next = nextValue()
+        value.width = max(value.width, next.width)
+        value.finalWidth = max(value.finalWidth, next.finalWidth)
+        value.isMeasured = value.isMeasured || next.isMeasured
     }
 }
