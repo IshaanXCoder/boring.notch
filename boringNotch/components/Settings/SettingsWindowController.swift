@@ -16,8 +16,11 @@ class SettingsWindowController: NSWindowController {
     private var camera: CameraModel?
 
     private init() {
+        let visibleFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 900)
+        let contentSize = NSSize(width: min(1120, visibleFrame.width - 40),
+                                 height: min(820, visibleFrame.height - 80))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 600),
+            contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -25,6 +28,7 @@ class SettingsWindowController: NSWindowController {
 
         super.init(window: window)
 
+        window.contentMinSize = NSSize(width: min(760, contentSize.width), height: min(520, contentSize.height))
         setupWindow()
     }
 
@@ -66,6 +70,8 @@ class SettingsWindowController: NSWindowController {
         // Create the SwiftUI content
         let settingsView = SettingsView(updaterController: updaterController, camera: camera)
         let hostingView = NSHostingView(rootView: settingsView)
+        // AppKit owns window sizing; individual Forms must not impose an ideal/fixed width.
+        hostingView.sizingOptions = []
         window.contentView = hostingView
 
         // Handle window closing

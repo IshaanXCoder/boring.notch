@@ -131,15 +131,16 @@ class BoringNotchSkyLightWindow: NSPanel, ExtensionTabInputHosting {
 
     func enableSkyLight() {
         if !isSkyLightEnabled {
-            SkyLightOperator.shared.delegateWindow(self)
+            // Publish ownership before native delegation can reenter cleanup.
             isSkyLightEnabled = true
+            SkyLightOperator.shared.delegateWindow(self)
         }
     }
 
     func disableSkyLight() {
         if isSkyLightEnabled {
-            SkyLightOperator.shared.undelegateWindow(self)
             isSkyLightEnabled = false
+            SkyLightOperator.shared.undelegateWindow(self)
         }
     }
 
@@ -171,6 +172,20 @@ class BoringNotchSkyLightWindow: NSPanel, ExtensionTabInputHosting {
         }
     }
 
-    override var canBecomeKey: Bool { wantsKeyForTextInput || extensionTabInput.allowsKey(in: self) }
+    var isInputSuppressed = false
+
+    override func sendEvent(_ event: NSEvent) {
+        guard !isInputSuppressed else { return }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isInputSuppressed else { return false }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override var canBecomeKey: Bool {
+        !isInputSuppressed && (wantsKeyForTextInput || extensionTabInput.allowsKey(in: self))
+    }
     override var canBecomeMain: Bool { false }
 }

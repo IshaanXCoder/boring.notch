@@ -18,7 +18,7 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 
 xcrun swiftc -swift-version 5 -strict-concurrency=complete -O -emit-library \
   -module-name FocusTimer -sdk "$sdk" -target "$architecture-apple-macos14.0" \
-  FocusTimer.swift -o "$bundle/Contents/MacOS/FocusTimer"
+  FocusTimer.swift ../../boringNotch/components/LockScreenWidgets/WidgetAppearance.swift -o "$bundle/Contents/MacOS/FocusTimer"
 
 python3 - "$bundle" <<'PY'
 import json, plistlib, sys
@@ -33,7 +33,7 @@ identifier = 'org.example.boringnotch.focus-timer'
 }))
 (bundle / 'Contents/Resources/manifest.json').write_text(json.dumps({
     'id': identifier, 'name': 'Focus Timer', 'version': '1.0.0',
-    'apiVersion': 1, 'activation': 'always', 'capabilities': ['liveActivities', 'tabs', 'sneakPeeks']
+    'apiVersion': 1, 'activation': 'always', 'capabilities': ['liveActivities', 'tabs', 'sneakPeeks', 'lockScreenWidgets']
 }, indent=2) + '\n')
 PY
 

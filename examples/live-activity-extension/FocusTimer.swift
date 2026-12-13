@@ -306,6 +306,92 @@ private struct PeekLayoutContext: Decodable {
     }
 }
 
+/// Fully copied and validated during the borrowed factory call. No host adapter.
+private struct WidgetLayoutContext: Decodable {
+    enum Purpose: String, Decodable { case preview, lockScreen }
+    let variantID: String
+    let purpose: Purpose
+    let displayID: String?
+    let contentSize: TabLayoutContext.ContentSize
+    let appearance: WidgetAppearance
+
+    enum CodingKeys: String, CodingKey { case variantID, purpose, displayID, contentSize, appearance }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        variantID = try values.decode(String.self, forKey: .variantID)
+        purpose = try values.decode(Purpose.self, forKey: .purpose)
+        // decodeIfPresent alone would silently accept a missing required key.
+        guard values.contains(.displayID) else {
+            throw DecodingError.keyNotFound(CodingKeys.displayID, .init(codingPath: decoder.codingPath, debugDescription: "displayID is required"))
+        }
+        displayID = try values.decodeIfPresent(String.self, forKey: .displayID)
+        contentSize = try values.decode(TabLayoutContext.ContentSize.self, forKey: .contentSize)
+        appearance = try values.decode(WidgetAppearance.self, forKey: .appearance)
+    }
+
+    static func decode(_ json: UnsafePointer<CChar>) -> Self? {
+        let count = strnlen(json, 65_537)
+        let data = Data(bytes: json, count: min(count, 65_536))
+        guard count <= 65_536, String(data: data, encoding: .utf8) != nil,
+              let context = try? JSONDecoder().decode(Self.self, from: data),
+              context.variantID == "compact", context.contentSize.isValid,
+              context.contentSize.width == 220, context.contentSize.height == 100,
+              context.displayID.map({ UUID(uuidString: $0) != nil }) ?? (context.purpose == .preview) else { return nil }
+        return context
+    }
+}
+
+@MainActor
+private struct FocusWidget: View {
+    @ObservedObject var state: FocusState
+    let appearance: WidgetAppearance
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Focus timer", systemImage: "timer").font(.headline)
+            HStack(alignment: .firstTextBaseline) {
+                // End deliberately retains seconds in the shared model.
+                Text(state.isActive ? state.clockText : "No timer")
+                    .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                Spacer(minLength: 4)
+                Text(state.statusText).font(.caption)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .frame(width: 220, height: 100)
+        .widgetAppearance(material: appearance.material, tint: appearance.tint,
+                          shape: RoundedRectangle(cornerRadius: 16),
+                          liquidGlassVariant: appearance.effectiveLiquidGlassVariant,
+                          liquidGlassCornerRadius: 16)
+        .allowsHitTesting(false)
+    }
+}
+
+/// The observable native title is a deliberate smoke seam, derived from the
+/// same model as the passive SwiftUI content (not a second timer/cache).
+@MainActor
+private final class FocusWidgetController: NSHostingController<FocusWidget> {
+    private var subscription: AnyCancellable?
+
+    init(state: FocusState, appearance: WidgetAppearance) {
+        super.init(rootView: FocusWidget(state: state, appearance: appearance))
+        preferredContentSize = CGSize(width: 220, height: 100)
+        view.identifier = NSUserInterfaceItemIdentifier("focus-widget-\(appearance.effectiveLiquidGlassVariant.rawValue)")
+        subscription = Publishers.CombineLatest3(state.$isActive, state.$isRunning, state.$remainingSeconds)
+            .sink { [weak self] active, running, seconds in
+                self?.title = active
+                    ? String(format: "Focus %@ · %02d:%02d", running ? "running" : "paused", seconds / 60, seconds % 60)
+                    : "No timer"
+            }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+}
+
 @MainActor
 private final class FocusPlugin {
     let state = FocusState()
@@ -388,6 +474,18 @@ private final class FocusPlugin {
     func peekController(id: String, layout: PeekLayoutContext) -> NSViewController? {
         guard state.isAvailable, supportsPeek, peekPublished, id == "focus-summary" else { return nil }
         return FocusPeekController(state: state, size: layout.contentSize.size)
+    }
+
+    func widgetSnapshot() -> UnsafePointer<CChar>? {
+        // Explicit local acceptance-fixture exception: publish even without
+        // lockScreenWidgetVersion. Production providers must check version 1.
+        encodeSnapshot(["lockScreenWidgets": [["id": "focus-timer", "title": "Focus Timer",
+            "variants": [["id": "compact", "title": "Compact", "width": 220, "height": 100]]]]])
+    }
+
+    func widgetController(id: String, layout: WidgetLayoutContext) -> NSViewController? {
+        guard state.isAvailable, id == "focus-timer" else { return nil }
+        return FocusWidgetController(state: state, appearance: layout.appearance)
     }
 
     func tabSnapshot() -> UnsafePointer<CChar>? {
@@ -554,6 +652,25 @@ public func peekViewFocusPlugin(
     guard Thread.isMainThread, let layout = PeekLayoutContext.decode(contextJSON),
           let controller = Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue()
             .peekController(id: String(cString: peekID), layout: layout) else { return nil }
+    return Unmanaged.passRetained(controller).toOpaque()
+}
+
+@_cdecl("bn_extension_lock_screen_widgets_v1")
+@MainActor
+public func widgetsFocusPlugin(_ pointer: UnsafeMutableRawPointer) -> UnsafePointer<CChar>? {
+    guard Thread.isMainThread else { return nil }
+    return Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue().widgetSnapshot()
+}
+
+@_cdecl("bn_extension_lock_screen_widget_view_v1")
+@MainActor
+public func widgetViewFocusPlugin(
+    _ pointer: UnsafeMutableRawPointer, _ widgetID: UnsafePointer<CChar>, _ contextJSON: UnsafePointer<CChar>
+) -> UnsafeMutableRawPointer? {
+    guard Thread.isMainThread, strnlen(widgetID, 101) <= 100,
+          let id = String(validatingUTF8: widgetID), let layout = WidgetLayoutContext.decode(contextJSON),
+          let controller = Unmanaged<FocusPlugin>.fromOpaque(pointer).takeUnretainedValue()
+            .widgetController(id: id, layout: layout) else { return nil }
     return Unmanaged.passRetained(controller).toOpaque()
 }
 

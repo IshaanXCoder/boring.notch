@@ -15,6 +15,7 @@ import SwiftUIIntrospect
 private enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case notch
+    case lockScreen
     case appearance
     case media
     case calendar
@@ -39,6 +40,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .notch: "Notch"
+        case .lockScreen: "Lock Screen"
         case .appearance: "Appearance"
         case .media: "Media"
         case .calendar: "Calendar"
@@ -58,6 +60,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: .system("gear")
         case .notch: .custom("notch")
+        case .lockScreen: .system("lock.rectangle")
         case .appearance: .system("paintbrush")
         case .media: .system("play.rectangle")
         case .calendar: .system("calendar")
@@ -104,6 +107,8 @@ struct SettingsView: View {
                     GeneralSettings()
                 case .notch:
                     NotchSettingsView()
+                case .lockScreen:
+                    LockScreenSettingsView()
                 case .appearance:
                     AppearanceSettingsView()
                 case .media:
@@ -150,7 +155,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 700)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(NSColor.windowBackgroundColor))
         .tint(.effectiveAccent)
         .id(accentColorUpdateTrigger)

@@ -16,16 +16,19 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
     let height: CGFloat
     let maximumWidth: CGFloat
     let clearance: CGFloat
+    let isExpanded: Bool
+    let collapsedWidth: CGFloat?
     let onWidthChange: (CGFloat) -> Void
+    let onLayoutReady: (CGFloat) -> Void
     private let leading: Leading
     private let trailing: Trailing
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Seeded from the last measurement for this activity so a freshly
-    /// inserted host (every close, or any identity change above it) lays out
-    /// at its real width on the first frame instead of collapsing to zero and
-    /// animating back open.
-    @State private var idealWidths: ActivitySideWidths
+    @State private var measurement: ActivitySideWidthMeasurement?
+
+    private var idealWidths: ActivitySideWidths {
+        ActivitySideWidthCache.resolve(for: contentID, height: height, measurement: measurement)
+    }
 
     init(
         contentID: AnyHashable,
@@ -33,7 +36,10 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         height: CGFloat,
         maximumWidth: CGFloat,
         clearance: CGFloat = 8,
+        isExpanded: Bool = true,
+        collapsedWidth: CGFloat? = nil,
         onWidthChange: @escaping (CGFloat) -> Void = { _ in },
+        onLayoutReady: @escaping (CGFloat) -> Void = { _ in },
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
     ) {
@@ -42,12 +48,12 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
         self.height = height
         self.maximumWidth = maximumWidth
         self.clearance = clearance
+        self.isExpanded = isExpanded
+        self.collapsedWidth = collapsedWidth
         self.onWidthChange = onWidthChange
+        self.onLayoutReady = onLayoutReady
         self.leading = leading()
         self.trailing = trailing()
-        _idealWidths = State(
-            initialValue: ActivitySideWidthCache.widths(for: contentID, height: height) ?? ActivitySideWidths()
-        )
     }
 
     private var metrics: NotchActivityLayoutMetrics {
@@ -59,6 +65,10 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
             leadingWidth: idealWidths.leading,
             trailingWidth: idealWidths.trailing
         )
+    }
+
+    private var expandedWidth: CGFloat {
+        metrics.sideWidth > 0 ? metrics.width : (collapsedWidth ?? metrics.width)
     }
 
     var body: some View {
@@ -73,11 +83,16 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
             region(.trailing, alignment: .trailing, content: trailing)
         }
         .fixedSize()
+        // The transparent protected center keeps its full camera clearance.
+        // Only the silhouette's allocation contracts to the desktop idle base;
+        // provider pixels retain their size and independent side clips.
+        .frame(width: isExpanded ? expandedWidth : (collapsedWidth ?? metrics.protectedWidth))
         .background {
             GeometryReader { geometry in
                 Color.clear.preference(
                     key: ActivityHostWidthKey.self,
-                    value: geometry.size.width
+                    value: ActivityHostLayout(width: geometry.size.width, finalWidth: expandedWidth,
+                                              isMeasured: measurement?.id == contentID)
                 )
             }
         }
@@ -89,13 +104,20 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
             else { return }
             let next = ActivitySideWidths(leading: leading, trailing: trailing)
             ActivitySideWidthCache.store(next, for: contentID, height: height)
-            guard next != idealWidths else { return }
-            // A new activity has no cached widths: let the sideWidth animation
-            // open it on its first measurement too. Cached widths still avoid
-            // collapsing and reopening an activity when the notch closes.
-            idealWidths = next
+            let nextMeasurement = ActivitySideWidthMeasurement(id: contentID, height: height, widths: next)
+            guard nextMeasurement != measurement else { return }
+            measurement = nextMeasurement
         }
-        .onPreferenceChange(ActivityHostWidthKey.self, perform: onWidthChange)
+        .onPreferenceChange(ActivityHostWidthKey.self) { layout in
+            let width = layout.width
+            onWidthChange(width)
+            // The first preference can describe the unmeasured zero-side host.
+            // Secure entry needs the subsequent layout's final ideal width,
+            // even while its actual side frames remain collapsed.
+            if layout.isMeasured, layout.finalWidth == expandedWidth {
+                onLayoutReady(layout.finalWidth)
+            }
+        }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: metrics.sideWidth)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: contentID)
         .transaction { transaction in
@@ -131,7 +153,7 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
                 .id(contentID)
                 .transition(.opacity)
         }
-        .frame(width: metrics.sideWidth, height: metrics.height, alignment: alignment)
+        .frame(width: isExpanded ? metrics.sideWidth : 0, height: metrics.height, alignment: alignment)
         .clipped()
         // Keep providers measurable, but reveal them with the sideWidth
         // animation instead of exposing opaque icons on the first measurement.
@@ -146,15 +168,21 @@ struct NotchActivityHost<Leading: View, Trailing: View>: View {
     }
 }
 
-private struct ActivitySideWidths: Equatable {
+struct ActivitySideWidths: Equatable {
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
+}
+
+struct ActivitySideWidthMeasurement: Equatable {
+    let id: AnyHashable
+    let height: CGFloat
+    let widths: ActivitySideWidths
 }
 
 /// Last measured side widths per activity and height. Hosts are torn down on
 /// every open/close, so `@State` alone cannot carry the measurement across.
 @MainActor
-private enum ActivitySideWidthCache {
+enum ActivitySideWidthCache {
     private struct Key: Hashable {
         let id: AnyHashable
         let height: CGFloat
@@ -162,8 +190,22 @@ private enum ActivitySideWidthCache {
 
     private static var storage: [Key: ActivitySideWidths] = [:]
 
-    static func widths(for id: AnyHashable, height: CGFloat) -> ActivitySideWidths? {
-        storage[Key(id: id, height: height)]
+    static func resolve(
+        for id: AnyHashable,
+        height: CGFloat,
+        measurement: ActivitySideWidthMeasurement?
+    ) -> ActivitySideWidths {
+        if let measurement, measurement.id == id, measurement.height == height {
+            return measurement.widths
+        }
+        // Resolve the incoming identity during body evaluation, not in an
+        // onChange callback one layout later. @State can outlive a selection.
+        if let cached = storage[Key(id: id, height: height)] {
+            return cached
+        }
+        // A first-time interrupt has no measurement yet. Keep the allocated
+        // space until it measures rather than collapsing through zero first.
+        return measurement?.widths ?? ActivitySideWidths()
     }
 
     static func store(_ widths: ActivitySideWidths, for id: AnyHashable, height: CGFloat) {
@@ -189,10 +231,19 @@ private struct ActivityIdealWidthsKey: PreferenceKey {
     }
 }
 
-private struct ActivityHostWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
+private struct ActivityHostLayout: Equatable {
+    var width: CGFloat = 0
+    var finalWidth: CGFloat = 0
+    var isMeasured = false
+}
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+private struct ActivityHostWidthKey: PreferenceKey {
+    static var defaultValue: ActivityHostLayout { ActivityHostLayout() }
+
+    static func reduce(value: inout ActivityHostLayout, nextValue: () -> ActivityHostLayout) {
+        let next = nextValue()
+        value.width = max(value.width, next.width)
+        value.finalWidth = max(value.finalWidth, next.finalWidth)
+        value.isMeasured = value.isMeasured || next.isMeasured
     }
 }

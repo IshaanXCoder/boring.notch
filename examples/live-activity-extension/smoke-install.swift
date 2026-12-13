@@ -61,6 +61,7 @@ struct InstallSmoke {
         try require(hasActivity(manifest.id), "Installed extension did not publish through the real service.")
         try require(hasTab(manifest.id), "Installed extension did not publish its native tab after opting out of media.")
         try require(hasCompactTab(manifest.id), "Installed v2 extension did not expose its declared compact tab.")
+        try require(hasWidget(manifest.id), "Development fixture did not publish its widget on the current unadvertised host.")
 
         let wrongRequirements = [
             ExtensionInstallation.Requirement(id: "org.example.wrong", version: manifest.version, publisherTeamID: "development"),
@@ -98,6 +99,7 @@ struct InstallSmoke {
         try require(!manager.enabledIDs.contains(manifest.id), "Disable left the runtime enabled.")
         try require(!hasActivity(manifest.id), "Disable did not withdraw the activity.")
         try require(!hasTab(manifest.id), "Disable did not withdraw the tab.")
+        try require(!hasWidget(manifest.id), "Disable did not withdraw the widget.")
 
         manager.enable(manifest)
         try await settle()
@@ -105,6 +107,7 @@ struct InstallSmoke {
         try require(hasActivity(manifest.id), "The fresh instance did not publish its activity.")
         try require(hasTab(manifest.id), "The fresh instance did not publish its tab.")
         try require(hasCompactTab(manifest.id), "The fresh instance lost its compact tab support.")
+        try require(hasWidget(manifest.id), "Fresh enable lost the widget.")
 
         manager.install(from: source)
         try await finishInstall(manager)
@@ -112,6 +115,7 @@ struct InstallSmoke {
         try require(!manager.enabledIDs.contains(manifest.id), "Update left the old instance enabled.")
         try require(!hasActivity(manifest.id), "Update left the old activity registered.")
         try require(!hasTab(manifest.id), "Update left the old tab registered.")
+        try require(!hasWidget(manifest.id), "Update left the old widget registered.")
         manager.enable(manifest)
         try await settle()
         try require(!manager.enabledIDs.contains(manifest.id), "Updated code was enabled without restart.")
@@ -121,10 +125,15 @@ struct InstallSmoke {
         try require(manager.installed.isEmpty, "Uninstall did not refresh the installed package list.")
         try require(!hasActivity(manifest.id), "Uninstall left an activity registered.")
         try require(!hasTab(manifest.id), "Uninstall left a tab registered.")
+        try require(!hasWidget(manifest.id), "Uninstall left a widget registered.")
         try require(!FileManager.default.fileExists(atPath:
             URL(fileURLWithPath: directory).appendingPathComponent(manifest.id + ".bnplugin").path),
             "Uninstall left the bundle in the installation directory.")
         print("PASS: ZIP install, signed load, ID/version/publisher pinning, tamper rejection preserving installed code, activity/tab publication with media opt-out, disable, fresh enable, update/restart, and uninstall.")
+    }
+
+    @MainActor private static func hasWidget(_ providerID: String) -> Bool {
+        LockScreenWidgetRegistry.shared.offerings.contains { $0.id.providerID == providerID }
     }
 
     @MainActor private static func hasActivity(_ namespace: String) -> Bool {

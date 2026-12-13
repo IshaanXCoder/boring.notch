@@ -15,6 +15,8 @@ import KeyboardShortcuts
 import Sparkle
 import SwiftUI
 
+extension MusicManager: NowPlayingLockScreenWidgetModel {}
+
 @MainActor
 enum LegacyAppBundleMigration {
     static let legacyBundleName = BoringNotchAppBundleNames.legacy
@@ -290,6 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     )
     private var onboardingWindowController: NSWindowController?
+    private let lockScreenWidgetController = LockScreenWidgetSecurePresentationController.appController()
     private var screenLockedObserver: Any?
     private var screenUnlockedObserver: Any?
     private var observers: [Any] = []
@@ -335,6 +338,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             peekPolicySubscriptions.removeAll()
             windowManager.onDesktopTargetsChanged = nil
+            lockScreenWidgetController.stop()
+            LockScreenWidgetRegistry.shared.remove(
+                providerID: NowPlayingLockScreenWidgetProvider<MusicManager>.identity.providerID)
             ExtensionManager.shared.stop()
             notificationActivitySource.stop()
             musicActivitySource.stop()
@@ -363,17 +369,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BluetoothNoticeManager.shared.setLocked(true)
         ExtensionManager.shared.setScreenLocked(true)
         windowManager.screenLocked()
+        lockScreenWidgetController.activateAfterDesktopCleanup()
     }
 
     @MainActor
     func onScreenUnlocked(_ notification: Notification) {
         BluetoothNoticeManager.shared.setLocked(false)
         ExtensionManager.shared.setScreenLocked(false) {
+            lockScreenWidgetController.withdrawBeforeDesktopRestore()
             windowManager.screenUnlocked()
         }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Publish before Settings discovery or secure-host observation. The registry
+        // retains the provider; each mount observes the existing shared music model.
+        NowPlayingLockScreenWidgetProvider(music: MusicManager.shared).register(in: .shared)
         SettingsWindowController.shared.setCamera(camera)
         notificationActivitySource.start()
         musicActivitySource.start()
@@ -540,6 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Initial publication must resolve against hosts that actually exist,
         // rather than consuming it against the pre-window empty target set.
         ExtensionManager.shared.sneakPeekEligibilityDidChange()
+        lockScreenWidgetController.startAppObservation()
         ExtensionManager.shared.start()
 
         displayModeTask = Task { @MainActor [weak self] in

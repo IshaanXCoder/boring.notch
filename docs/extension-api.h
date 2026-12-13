@@ -218,6 +218,163 @@ void *bn_extension_tab_view_v1(void *instance, const char *tab_id,
 void *bn_extension_tab_view_v2(void *instance, const char *tab_id,
                               const char *context_json);
 
+/* Standalone lock-screen widget publication (loaded and validated by host).
+ * Separate from collapsed lock-screen activities, sneak peeks and tabs.
+ * apiVersion remains 1. Supporting hosts advertise lockScreenWidgetVersion: 1
+ * in update JSON; providers must check that advertisement before relying on
+ * support. The current host implements native previews and internal secure
+ * panels gated by lock/awake/active-session state and explicit activation after
+ * desktop lock cleanup. External support remains UNADVERTISED; physical
+ * lock-screen presentation, materials and input verification is incomplete.
+ * Both publication and native view factory exports below are required when
+ * manifest capabilities includes "lockScreenWidgets". These declarations alone
+ * do not provide rendering support.
+ *
+ * Borrowed NUL-terminated UTF-8 JSON, at most 65,536 bytes excluding NUL.
+ * Host copies before its next extension call. All calls are main-thread only.
+ *
+ * {"lockScreenWidgets":[{"id":"focus-timer","title":"Focus Timer",
+ *   "variants":[{"id":"compact","title":"Compact",
+ *     "width":220,"height":100}]}]}
+ *
+ * lockScreenWidgets is required and contains 0...4 widgets. Each widget requires
+ * id, title and variants; variants contains 1...4 entries, even for a widget
+ * with one size. Each variant requires id, title, width and height.
+ * Widget and variant IDs match [A-Za-z0-9][A-Za-z0-9._-]* and are at most
+ * 100 UTF-8 bytes. Widget IDs are unique within the provider; variant IDs are
+ * unique within their widget. Keep IDs stable across title changes. The host
+ * namespaces widget IDs with the provider identity.
+ * Widget and variant titles are nonblank and at most 64 UTF-8 bytes.
+ * Dimensions are finite numbers in AppKit points: 0 < width <= 480 and
+ * 0 < height <= 280. Fractional points are allowed. Dimensions describe the
+ * total footprint, including provider background and padding.
+ * Unknown fields are ignored. Publication does not specify placement,
+ * selected variant, display targeting, enabled state or user appearance;
+ * these belong to the host.
+ *
+ * Validate the entire publication atomically. A valid snapshot replaces this
+ * provider's accepted offerings. {"lockScreenWidgets":[]} intentionally
+ * withdraws all offerings. NULL, malformed/oversized JSON, missing required
+ * fields, duplicate IDs or invalid values reject the entire snapshot and
+ * withdraw this provider's current offerings, with a validation diagnostic.
+ * Never partially accept a snapshot or retain its previous catalogue after
+ * rejection. Withdrawal/rejection does not delete saved placements. A later
+ * valid publication restores offering availability.
+ *
+ * Notify changes with command(context, "lockScreenWidgets.changed", 0).
+ * Host defers reconciliation until the current extension call returns and
+ * coalesces notifications, reading the latest snapshot rather than every
+ * intermediate publication. Host reads an initial snapshot when an enabled
+ * provider becomes available; no command during create is needed or supported.
+ * Only callbacks from the active instance's command context are authorized.
+ * Pending work from old, disabled or destroyed instances must not change the
+ * current catalogue.
+ *
+ * Disable/removal withdraws offerings; re-enable creates a fresh instance and
+ * reads its current publication. Saved placements survive withdrawal, invalid
+ * publication, disablement and removal. Their identity is provider ID + widget
+ * ID; selected variant belongs to that placement. If a saved widget or selected
+ * variant is missing, mark it unavailable in Settings and suppress its mount.
+ * Never silently substitute another widget/variant. It becomes eligible again
+ * if its saved identity returns, subject to presentation gates.
+ * Unavailable offerings cannot supply new mounts. Detach provider-owned UI
+ * before destroying its instance. Revocation synchronously detaches content and
+ * closes active/retiring secure hosts. Ordinary unlock disables input immediately
+ * and may briefly retain passive visuals for a host-owned fade; sleep, inactive
+ * session and stop close hosts synchronously.
+ */
+const char *bn_extension_lock_screen_widgets_v1(void *instance);
+
+/* Standalone lock-screen widget native factory (preview and internal secure host).
+ * Main-thread only. Return a NEW +1 retained NSViewController for every request,
+ * including separate previews and displays. Host consumes that retain using
+ * takeRetainedValue(). Never share controllers across requests. SwiftUI content
+ * can be supplied in an NSHostingController; do not return a SwiftUI View value
+ * or a bare NSView pointer.
+ *
+ * widget_id identifies a currently published widget. context_json is borrowed,
+ * NUL-terminated UTF-8 JSON; both strings are valid only for this call. Copy any
+ * needed values. Decode/validate context and ignore unknown fields.
+ *
+ * {"variantID":"compact","purpose":"lockScreen","displayID":"display-uuid",
+ *  "contentSize":{"width":220,"height":100},"appearance":{"material":"blur",
+ *  "tint":{"red":0.2,"green":0.4,"blue":0.8,"alpha":0.3}}}
+ *
+ * All context fields are required. variantID identifies a currently published
+ * variant of widget_id. purpose is "preview" or "lockScreen"; it is context,
+ * not a security boundary. displayID is the target display UUID string, or null
+ * for an unassigned preview; lockScreen requests have a target display UUID.
+ * contentSize contains finite positive width/height matching that variant's
+ * published total footprint in AppKit points. No position or preview scale is
+ * supplied. A scaled preview still lays out at the full published dimensions.
+ *
+ * appearance is an object containing host-resolved user background preferences
+ * for this mount, using the same schema for preview and lockScreen. It requires
+ * material ("liquidGlass", "frostedGlass", "blur", "solid" or "clear") and
+ * tint (red, green, blue and alpha). All tint values remain required, finite
+ * numbers in 0...1; RGB uses sRGB. For glass/blur, alpha affects background
+ * tint only, not material or content opacity. "solid" means a tint-only
+ * background with no glass/blur and fixed effective tint alpha 0.95, ignoring
+ * requested alpha. "clear" means no background at all (no material or tint),
+ * ignoring tint without fading or hiding widget content. Requested preferences
+ * retain their tint/alpha when switching materials; effective values are derived.
+ * Optional liquidGlassVariant is an integer named preset: 5 (Tinted), 11 (Liquid),
+ * or 19 (Soft). Missing/null means effective 11; reject unsupported/wrong-type
+ * values, never clamp saved intent. Retain it across non-glass/fallback materials.
+ * Legacy encoding omits an unset key. Configuration stays version 1; older hosts
+ * may erase the optional field on resave. Corner treatment is provider-owned.
+ * It is a snapshot: copy/decode during the factory call. No appearance update
+ * callbacks or subscriptions are part of v1. Changed appearance context recreates
+ * mounts through deliberate identity, including variant-only changes. Settings
+ * uses the same native appearance context without a host glass wrapper.
+ * A provider-side Swift helper constructs a composable background from this
+ * data for .background {} or a ZStack. Helper use is optional; providers can
+ * ignore appearance and supply their own styling. No SwiftUI value crosses the
+ * C ABI, no host appearance accessor is required, and no mandatory host wrapper
+ * is applied. The optional WidgetAppearance.swift source helper is compiled
+ * into Swift providers; see docs/extensions.md for integration and mapping.
+ * Pass decoded appearance.effectiveLiquidGlassVariant to its liquidGlassVariant
+ * renderer argument to honor the host request. Generic renderer values 0...19
+ * and default 11 remain source-compatible, independent of wire presets 5/11/19.
+ * Old copied SDKs ignore the optional field: update the source and rebuild to
+ * consume it. Providers may still ignore appearance. The
+ * Atoll-derived Liquid renderer uses private variant/backdrop APIs with
+ * compatibility risks; missing class uses blur, missing setter retains default
+ * native glass. Other materials and pre-macOS 26 fallback remain unchanged.
+ * The host resolves OS availability before supplying appearance,
+ * falling back to "blur" when a requested glass treatment is unsupported.
+ * Secure-window material behavior still requires physical verification;
+ * OS availability alone
+ * is insufficient.
+ *
+ * Provider creates the complete UI, including optional appearance-helper
+ * composition, and owns layout, styling and live content updates. Host owns
+ * mounting, placement, display targeting, bounds, clipping and presentation
+ * eligibility. Preferred/intrinsic size cannot enlarge the footprint. Actual
+ * extension lock-screen mounts remain passive; all previews are passive and
+ * do not grant control over the host arrangement canvas. The built-in Now
+ * Playing secure mouse-button exception is host-internal registration policy,
+ * not an extension capability or context field, and grants no keyboard focus.
+ *
+ * NULL produces a host-owned unavailable placeholder in preview; on the lock
+ * screen it suppresses that mount without an empty background panel. Keep the
+ * saved placement and do not automatically fall back to another variant.
+ *
+ * Before presenting a mount with changed variant, purpose, target display or
+ * dimensions, provider generation or appearance context, host must request a
+ * fresh controller. NULL results retry only on deliberate remount, not layout
+ * or frame-only refresh. Secure suppression tracks only the current eligible
+ * identity; a new eligible lifecycle, generation or context permits retry.
+ * Title-only changes must
+ * preserve controller identity. Ordinary content updates use provider models
+ * without republishing. Keep durable state outside the controller so recreation
+ * does not lose it.
+ * Controllers retain required models independently of instance and must remain
+ * safe through removal/provider teardown, following the base ABI lifetime rules.
+ */
+void *bn_extension_lock_screen_widget_view_v1(void *instance, const char *widget_id,
+                                            const char *context_json);
+
 #ifdef __cplusplus
 }
 #endif

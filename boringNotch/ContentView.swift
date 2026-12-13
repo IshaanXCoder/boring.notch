@@ -34,6 +34,7 @@ struct ContentView: View {
     @Default(.boringShelf) private var shelfEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activityWidth: CGFloat = 0
+    @StateObject private var desktopEntrance: DesktopNotchEntrance
     @State private var hoverTask: Task<Void, Never>?
     @State private var isHovering: Bool = false
     @State private var hoverRegion = NotchHoverRegion()
@@ -61,8 +62,9 @@ struct ContentView: View {
     /// inside the panel without closing under the pointer.
     private let hoverExitDelayMilliseconds = 350
 
-    init(extensionTabInput: ExtensionTabInputScope? = nil) {
+    init(extensionTabInput: ExtensionTabInputScope? = nil, desktopEntrance: DesktopNotchEntrance? = nil) {
         self.extensionTabInput = extensionTabInput
+        _desktopEntrance = StateObject(wrappedValue: desktopEntrance ?? DesktopNotchEntrance(enabled: false))
     }
 
     // MARK: - Corner Radius Scaling
@@ -288,7 +290,8 @@ struct ContentView: View {
                     .frame(height: vm.notchState == .open ? openNotchHeight : nil, alignment: .top)
                     .conditionalModifier(true) { view in
                         return view
-                            .animation(vm.notchState == .open ? StandardAnimations.open : StandardAnimations.close, value: vm.notchState)
+                            .animation(vm.notchState == .open ? StandardAnimations.open :
+                                (vm.isRetiringDesktop ? StandardAnimations.lockClose : StandardAnimations.close), value: vm.notchState)
                             .animation(.smooth, value: gestureProgress)
                             // Outermost on purpose: it only fires when the
                             // closed-state content changes (the key is stable
@@ -306,22 +309,22 @@ struct ContentView: View {
                     }
                     .conditionalModifier(Defaults[.enableGestures] && !shouldDisplayNowPlayingFallbackNotice) { view in
                         view
-                            .panGesture(direction: .down, enabled: !isExtensionTabVisible && !isHoveringTabs) { translation, phase in
+                            .panGesture(direction: .down, enabled: !vm.isRetiringDesktop && !isExtensionTabVisible && !isHoveringTabs) { translation, phase in
                                 handleDownGesture(translation: translation, phase: phase)
                             }
                     }
                     .conditionalModifier(Defaults[.closeGestureEnabled] && Defaults[.enableGestures] && !shouldDisplayNowPlayingFallbackNotice) { view in
                         view
-                            .panGesture(direction: .up, enabled: !isExtensionTabVisible && !isHoveringTabs) { translation, phase in
+                            .panGesture(direction: .up, enabled: !vm.isRetiringDesktop && !isExtensionTabVisible && !isHoveringTabs) { translation, phase in
                                 handleUpGesture(translation: translation, phase: phase)
                             }
                     }
                     .conditionalModifier(Defaults[.enableHorizontalMediaGestures] && Defaults[.enableGestures] && !shouldDisplayNowPlayingFallbackNotice) { view in
                         view
-                            .panGesture(direction: .left, enabled: isHorizontalMediaGestureContext) { translation, phase in
+                            .panGesture(direction: .left, enabled: !vm.isRetiringDesktop && isHorizontalMediaGestureContext) { translation, phase in
                                 handleNextTrackGesture(translation: translation, phase: phase)
                             }
-                            .panGesture(direction: .right, enabled: isHorizontalMediaGestureContext) { translation, phase in
+                            .panGesture(direction: .right, enabled: !vm.isRetiringDesktop && isHorizontalMediaGestureContext) { translation, phase in
                                 handlePreviousTrackGesture(translation: translation, phase: phase)
                             }
                     }
@@ -370,6 +373,7 @@ struct ContentView: View {
             .contentShape(Rectangle())
             .background {
                 NotchHoverRegionView(region: hoverRegion, onChange: handleHover)
+                DesktopNotchInputRegion()
             }
             // Dismissing a notification keeps notchState open, so the open/close
             // spring and the expanded container's transition do not run. Animate
@@ -394,6 +398,36 @@ struct ContentView: View {
         .background(alignment: .top) { dragDetector }
         .preferredColorScheme(.dark)
         .environmentObject(vm)
+        .onAppear {
+            if selectedActivity == nil { revealDesktopSides(animated: false) }
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    desktopEntrance.finishImmediately(pointerInside: hoverRegion.containsPointer)
+                }
+            }
+        }
+        .onChange(of: selectedActivity?.descriptor.id) { _, id in
+            if id == nil { revealDesktopSides(animated: false) }
+        }
+        .onChange(of: vm.isRetiringDesktop) { _, retiring in
+            if retiring {
+                desktopEntrance.cancel()
+                hoverTask?.cancel()
+                anyDropDebounceTask?.cancel()
+                isHovering = false
+            }
+        }
+        .onDisappear {
+            desktopEntrance.cancel()
+            hoverTask?.cancel()
+            anyDropDebounceTask?.cancel()
+        }
+        .allowsHitTesting(!vm.isRetiringDesktop)
+        .disabled(vm.isRetiringDesktop)
         .onChange(of: dropInteraction.anyDropZoneTargeting) { _, isTargeted in
             anyDropDebounceTask?.cancel()
 
@@ -644,9 +678,15 @@ struct ContentView: View {
                 height: viewContext.height,
                 maximumWidth: maximumWidth,
                 clearance: liveActivityEdgeMargin,
+                isExpanded: desktopEntrance.sidesExpanded,
+                collapsedWidth: max(0, vm.closedNotchSize.width - 20),
                 onWidthChange: { width in
                     guard activitySnapshot.selectedID == activity.descriptor.id else { return }
                     activityWidth = width
+                },
+                onLayoutReady: { _ in
+                    guard activitySnapshot.selectedID == activity.descriptor.id else { return }
+                    revealDesktopSides(animated: !reduceMotion)
                 }
             ) {
                 activity.leading(context: viewContext)
@@ -654,6 +694,27 @@ struct ContentView: View {
                 activity.trailing(context: viewContext)
             }
             .environment(\.notchActivityAlbumArtNamespace, albumArtNamespace)
+            // Keep closed activity measurement independent of the window proposal,
+            // without changing the outer stack's layout during desktop springs.
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private func revealDesktopSides(animated: Bool) {
+        guard desktopEntrance.isPending else { return }
+        // Commit the measured, collapsed layout before changing actual side
+        // allocations. No deadline, native input gate, or workspace transform.
+        DispatchQueue.main.async {
+            guard desktopEntrance.isPending, !vm.isRetiringDesktop else { return }
+            if animated && !reduceMotion {
+                withAnimation(StandardAnimations.close, completionCriteria: .removed) {
+                    _ = desktopEntrance.begin()
+                } completion: {
+                    desktopEntrance.complete(pointerInside: hoverRegion.containsPointer)
+                }
+            } else if desktopEntrance.begin() {
+                desktopEntrance.complete(pointerInside: hoverRegion.containsPointer)
+            }
         }
     }
 
@@ -723,10 +784,15 @@ extension ContentView {
     }
 
     private func handleHover(_ hovering: Bool) {
+        guard !vm.isRetiringDesktop else { return }
         if coordinator.firstLaunch { return }
         // A layout-generated exit must never cancel a pending open or start a
         // close while the pointer is still in the actual content region.
         if !hovering && hoverRegion.containsPointer { return }
+        guard desktopEntrance.allowsHover(inside: hovering) else {
+            hoverTask?.cancel()
+            return
+        }
         hoverTask?.cancel()
 
         if hovering {
@@ -761,7 +827,8 @@ extension ContentView {
                         self.handleHover(false)
                         return
                     }
-                    guard self.vm.notchState == .closed,
+                    guard !Task.isCancelled, !self.vm.isRetiringDesktop,
+                          self.vm.notchState == .closed,
                           self.isHovering,
                           !self.shouldDisplayNowPlayingFallbackNotice,
                           !self.coordinator.blocksHoverForPeek(on: self.vm.screenUUID) else { return }
@@ -800,7 +867,7 @@ extension ContentView {
     // MARK: - Gesture Handling
 
     private func handleDownGesture(translation: CGFloat, phase: NSEvent.Phase) {
-        guard vm.notchState == .closed else { return }
+        guard !vm.isRetiringDesktop, vm.notchState == .closed else { return }
 
         if phase == .ended {
             withAnimation(animationSpring) { gestureProgress = .zero }
@@ -823,7 +890,7 @@ extension ContentView {
     }
 
     private func handleUpGesture(translation: CGFloat, phase: NSEvent.Phase) {
-        guard vm.notchState == .open && !vm.isHoveringCalendar && !isExtensionTabVisible else { return }
+        guard !vm.isRetiringDesktop, vm.notchState == .open && !vm.isHoveringCalendar && !isExtensionTabVisible else { return }
 
         withAnimation(animationSpring) {
             gestureProgress = (translation / Defaults[.gestureSensitivity]) * -20
@@ -868,7 +935,7 @@ extension ContentView {
         feedback: CGFloat,
         action: () -> Void
     ) {
-        guard isHorizontalMediaGestureContext else {
+        guard !vm.isRetiringDesktop, isHorizontalMediaGestureContext else {
             resetHorizontalMediaGesture()
             return
         }

@@ -31,6 +31,14 @@ enum StandardAnimations {
         return Animation.spring(response: 0.45 / Defaults[.animationSpeedMultiplier], dampingFraction: 1.0, blendDuration: 0)
     }
 
+    /// Slightly gentler retirement only when locking; ordinary close stays unchanged.
+    static var lockClose: Animation {
+        guard Defaults[.enableOpeningAnimation] else {
+            return Animation.linear(duration: 0)
+        }
+        return Animation.spring(response: 0.50 / Defaults[.animationSpeedMultiplier], dampingFraction: 1.0, blendDuration: 0)
+    }
+
     /// Bouncy spring for playful animations
     @available(macOS 14.0, *)
     static var bouncy: Animation {

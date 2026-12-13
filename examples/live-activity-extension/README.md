@@ -1,5 +1,15 @@
 # Standalone Focus Timer extension
 
+> **Development acceptance fixture — not advertised public widget support.**
+> This sample deliberately publishes its standalone widget even when the host
+> does not advertise `lockScreenWidgetVersion`. The user explicitly authorized
+> this local exception to exercise the current host's Settings/secure pipeline.
+> It is unconditional in the sample's actual app path, not a smoke-only flag.
+> Production providers are expected to check `lockScreenWidgetVersion: 1` before
+> relying on support. No host advertisement, ABI, geometry or input policy changes
+> are made here. Older hosts ignore the unknown capability/exports and retain the
+> existing activity, tab and supported-peek behavior.
+
 This macOS 14+ example builds independently from Boring Notch. It imports only
 AppKit, Combine and SwiftUI and exports the C ABI in
 [extension-api.h](../../docs/extension-api.h). Each display gets its own leading
@@ -10,6 +20,7 @@ extension shutdown. No example code is compiled into the host.
 From this directory:
 
 ```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 ./build.sh
 ./smoke.sh
 ./smoke-install.sh
@@ -52,6 +63,64 @@ and reject unsupported presentations or invalid dimensions. The host can remount
 on mode or size changes, so durable state belongs in the model rather than in a
 particular controller. Smoke screenshots are written under the system temporary
 directory in `boring-native-tabs-validation/`.
+
+## Passive standalone widget
+
+The manifest keeps `apiVersion: 1` and adds `lockScreenWidgets` with both native
+exports. One stable offering, `focus-timer` / `compact`, is 220 × 100 AppKit
+points including padding/background. It shows the existing shared `FocusState`:
+running countdown, paused retained time, or **No timer** when inactive (End keeps
+seconds in the model, so inactivity is checked explicitly). Enabling still starts
+the usual 25-minute timer; mounting never starts/resets it. There are no controls
+or interaction in the widget. Use the existing extension settings or tab controls.
+
+Every preview/secure request returns a fresh +1-retained `NSHostingController`.
+Controllers share the plugin model, not the C instance/host context. Live ticks
+update mounted views without catalogue notifications or remounts; removal and
+recreation preserve state while the instance lives. Destroy cancels work, silences
+callbacks and leaves retained controllers safe/inert. Re-enabling creates a new
+instance with the existing auto-start behavior.
+
+The bounded UTF-8 decoder requires the complete factory context, including an
+explicit `displayID` key: null only for preview, otherwise a UUID. It validates
+purpose, exact variant/finite dimensions and the shared `WidgetAppearance`,
+ignoring unknown fields. The build compiles the canonical, attributed
+`../../boringNotch/components/LockScreenWidgets/WidgetAppearance.swift` directly
+(no drifting copy, host adapter or app import). Composition passes the effective
+named variant (5/11/19, default 11) and matching 16-point native/shape radius to
+`.widgetAppearance`. The helper's private Liquid Glass API risks/fallbacks remain
+as documented in [extensions.md](../../docs/extensions.md).
+
+For manual local acceptance, build the Debug host and load the development ZIP
+as described below, then use **Settings → Lock Screen** to enable widgets and add
+**Focus Timer → Compact** in the picker. Check running, pause/resume, End, remount,
+and named appearance changes in the preview, then separately verify actual secure
+presentation on the target Mac. No app launch or physical lock test was performed
+for this change; public external support remains unadvertised.
+
+### Automated verification for this change
+
+From the repository root, with the `DEVELOPER_DIR` export above:
+
+- `bash examples/live-activity-extension/build.sh` — passed (arm64 ad-hoc bundle/ZIP).
+- `bash examples/live-activity-extension/smoke.sh` — passed; includes signed runtime
+  and raw widget exports, bounded publication, missing/unsupported/advertised host
+  exception, invalid contexts/UTF-8, effective presets, independent controllers,
+  live/paused/inactive state, remount and retained teardown. Existing activity,
+  regular/compact tab and peek assertions remain intact.
+- `bash examples/live-activity-extension/smoke-install.sh` — passed, including widget
+  publication on the real unadvertised manager and withdrawal/fresh enable/update.
+  Installation/preferences are isolated in temporary directories; no user app
+  extension directory is modified. The existing uninstall fixture uses the host's
+  Trash path for its temporary test bundle.
+- `swift test --filter LockScreenWidget` — 107 tests passed; `swift test` — 307 passed.
+- `xcodebuild -project boringNotch.xcodeproj -scheme boringNotch -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build` — succeeded.
+
+Offscreen/native status checks are not screenshots, physical input/secure-session
+or material-optics evidence. Production notarization and actual multi-display,
+lock/unlock, sleep/session gates, nonactivation/pass-through, glass contrast and
+pre-26 fallback remain manual acceptance. No app launch or physical locking is
+part of these commands.
 
 ## Try the independent lower peek (no 25-minute wait)
 

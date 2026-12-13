@@ -12,6 +12,11 @@ trap 'rm -rf "$scratch"' EXIT
 source="$root/boringNotch/components/LiveActivities"
 
 xcrun swiftc -swift-version 5 -strict-concurrency=complete -D DEBUG -parse-as-library \
+  "$root/boringNotch/components/LockScreenWidgets/WidgetAppearance.swift" \
+  "$root/boringNotch/components/LockScreenWidgets/LockScreenWidgetAppearance.swift" \
+  "$root/boringNotch/components/LockScreenWidgets/LockScreenWidgetDescriptor.swift" \
+  "$root/boringNotch/components/LockScreenWidgets/LockScreenWidgetRegistry.swift" \
+  "$root/boringNotch/components/LockScreenWidgets/LockScreenWidgetMount.swift" \
   "$source/Core/"*.swift \
   "$source/LiveActivityCenter.swift" \
   "$source/NotchActivityLayoutMetrics.swift" \
