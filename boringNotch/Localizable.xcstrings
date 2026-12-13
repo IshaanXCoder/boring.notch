@@ -1286,7 +1286,7 @@
         }
       }
     },
-    "Add at the display center" : {
+    "Add at the center or nearest available grid position" : {
 
     },
     "Add manually" : {
@@ -1470,6 +1470,9 @@
 
     },
     "Added" : {
+
+    },
+    "AirDrop" : {
 
     },
     "All Applications" : {
@@ -6185,7 +6188,7 @@
         }
       }
     },
-    "Choose a widget to add at the display center" : {
+    "Choose a widget to add in the nearest available position" : {
 
     },
     "Choose an application to open the document \"%@\"." : {
@@ -26529,6 +26532,9 @@
         }
       }
     },
+    "Show a passive top notch with eligible lock-screen activities, or a decorative lock icon when empty. Turning this off hides the app-drawn top notch, not the camera cutout or standalone widgets." : {
+
+    },
     "Show battery indicator" : {
       "localizations" : {
         "cs" : {
@@ -31406,7 +31412,7 @@
         }
       }
     },
-    "Use + to add at the display center. One placement per widget." : {
+    "Use + to add at the center or nearest available grid position. One placement per widget." : {
 
     },
     "Use accent color" : {
