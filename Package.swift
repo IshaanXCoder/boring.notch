@@ -69,7 +69,7 @@ let package = Package(
                       "ExtensionCatalogTests.swift", "ExtensionStoreTransferTests.swift", "LockedLiveActivityViewTests.swift",
                       "ExtensionTabDescriptorTests.swift", "ExtensionTabRegistryTests.swift", "ExtensionTabScaleTests.swift",
                       "ExtensionTabInteractionTests.swift", "ExtensionSneakPeekDescriptorTests.swift",
-                      "NotchWorkspaceLayoutTests.swift", "ExtensionSneakPeekHostTests.swift"]
+                      "NotchWorkspaceLayoutTests.swift", "TabSwitchingTests.swift", "ExtensionSneakPeekHostTests.swift"]
         )
     ]
 )

@@ -28,6 +28,18 @@ final class NotchWindowManager {
     }
 
     var onDesktopTargetsChanged: (() -> Void)?
+    /// Separate synchronous path: hotkeys must be released before native teardown.
+    var onTabWorkspaceChanged: (() -> Void)?
+
+    var tabWorkspaceHosts: [(NSWindow, BoringViewModel)] {
+        guard !isScreenLocked else { return [] }
+        if Defaults[.displayMode] == .allDisplays {
+            return contexts.values.compactMap { context in
+                context.window.map { ($0, context.viewModel) }
+            }
+        }
+        return primaryWindow.map { [($0, primaryViewModel)] } ?? []
+    }
 
     /// Only actual desktop hosts, not every connected screen or secure window.
     var hostedDesktopDisplayIDs: Set<String> {
@@ -44,6 +56,7 @@ final class NotchWindowManager {
     }
 
     private func desktopTargetsChanged() {
+        onTabWorkspaceChanged?()
         // Cleanup + recreation/reposition is one transaction. Read final hosts on
         // the next turn so incidental window replacement does not consume peeks.
         DispatchQueue.main.async { [weak self] in self?.onDesktopTargetsChanged?() }
@@ -165,6 +178,7 @@ final class NotchWindowManager {
 
     func screenLocked() {
         let transaction = lockedPresentationState.beginTransition(locked: true)
+        onTabWorkspaceChanged?()
         cancelUnlock()
         passiveHandoffs.cancelAll()
         withdrawDesktopHosts(transaction: transaction)
@@ -360,6 +374,7 @@ final class NotchWindowManager {
                 panel.extensionTabInput.suppress()
             }
         }
+        onTabWorkspaceChanged?()
     }
 
     private func discardPassiveHost(_ window: NSWindow) {
@@ -424,6 +439,7 @@ final class NotchWindowManager {
 
         if shouldCleanupMulti {
             for (uuid, context) in contexts {
+                if let window = context.window { disableDesktopInput(window) }
                 context.window?.close()
                 if let window = context.window {
                     NotchSpaceManager.shared.notchSpace.windows.remove(window)
@@ -435,6 +451,7 @@ final class NotchWindowManager {
             primaryDragDetector?.stopMonitoring()
             primaryDragDetector = nil
             if let window = primaryWindow {
+                disableDesktopInput(window)
                 window.close()
                 NotchSpaceManager.shared.notchSpace.windows.remove(window)
             }
@@ -461,6 +478,7 @@ final class NotchWindowManager {
 
         // Ordinary ContentView windows never join the secure lock-screen space.
         window.disableSkyLight()
+        window.onTabWorkspaceChanged = { [weak self] in self?.onTabWorkspaceChanged?() }
 
         // Keep the hosting view as the content root. A permanent full-window
         // crossfade wrapper changes native sizing and transparent-region input.
@@ -472,6 +490,7 @@ final class NotchWindowManager {
             rootView: ContentView(extensionTabInput: window.extensionTabInput, desktopEntrance: entrance)
                 .environmentObject(viewModel)
         )
+        hostingView.onDetach = { [weak window] in window?.withdrawTabWorkspace() }
         hostingView.entrance = entrance
         // Keep the native expansion reservation independent of intrinsic sizing.
         hostingView.sizingOptions = []
@@ -529,6 +548,7 @@ final class NotchWindowManager {
             // Remove windows for screens that no longer exist
             for uuid in contexts.keys where !currentScreenUUIDs.contains(uuid) {
                 if let window = contexts[uuid]?.window {
+                    disableDesktopInput(window)
                     window.close()
                     NotchSpaceManager.shared.notchSpace.windows.remove(window)
                 }

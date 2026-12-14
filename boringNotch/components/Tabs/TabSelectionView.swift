@@ -34,12 +34,16 @@ struct TabSelectionView: View {
     @Namespace var animation
 
     private var tabs: [TabModel] {
-        var result = [TabModel(label: "Home", icon: "house.fill", view: .home)]
-        if shelfEnabled { result.append(TabModel(label: "Shelf", icon: "tray.fill", view: .shelf)) }
-        result += registry.tabs(for: compactMode ? .compact : .regular).map {
-            TabModel(label: $0.descriptor.title, icon: $0.systemSymbol, view: .extensionTab($0.id), iconImage: $0.iconImage)
+        let extensions = registry.tabs(for: compactMode ? .compact : .regular)
+        return NotchTabSwitching.tabs(shelfEnabled: shelfEnabled, extensionIDs: extensions.map(\.id)).compactMap { view in
+            switch view {
+            case .home: return TabModel(label: "Home", icon: "house.fill", view: view)
+            case .shelf: return TabModel(label: "Shelf", icon: "tray.fill", view: view)
+            case .extensionTab(let id):
+                guard let tab = extensions.first(where: { $0.id == id }) else { return nil }
+                return TabModel(label: tab.descriptor.title, icon: tab.systemSymbol, view: view, iconImage: tab.iconImage)
+            }
         }
-        return result
     }
 
     var body: some View {

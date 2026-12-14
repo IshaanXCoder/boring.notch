@@ -7459,6 +7459,9 @@
     "Coming soon" : {
 
     },
+    "Command (⌘)" : {
+
+    },
     "Compact mode" : {
       "localizations" : {
         "de" : {
@@ -7923,6 +7926,9 @@
           }
         }
       }
+    },
+    "Control (⌃)" : {
+
     },
     "Control Sources" : {
       "localizations" : {
@@ -11610,6 +11616,9 @@
           }
         }
       }
+    },
+    "Enable tab switching" : {
+
     },
     "Enable window shadow" : {
       "localizations" : {
@@ -18738,6 +18747,12 @@
         }
       }
     },
+    "Modifier" : {
+
+    },
+    "Modifier + 1–9, 0 selects tabs 1–10. Modifier + Shift + [ or ] switches to the previous or next tab, wrapping around. Active only while the notch tab workspace is visible." : {
+
+    },
     "Music Source" : {
       "localizations" : {
         "cs" : {
@@ -22059,6 +22074,9 @@
           }
         }
       }
+    },
+    "Option (⌥)" : {
+
     },
     "Option (⌥) Key Behavior" : {
       "localizations" : {
@@ -30076,6 +30094,9 @@
           }
         }
       }
+    },
+    "Tab switching" : {
+
     },
     "The background helper crashed or was closed by macOS. It restarts automatically on the next OSD event." : {
       "localizations" : {

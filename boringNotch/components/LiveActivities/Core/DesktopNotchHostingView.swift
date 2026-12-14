@@ -58,6 +58,7 @@ final class DesktopNotchEntrance: ObservableObject {
 @MainActor
 final class DesktopNotchHostingView<Content: View>: NSHostingView<Content> {
     var entrance: DesktopNotchEntrance?
+    var onDetach: (() -> Void)?
     weak var inputRegion: NSView? {
         didSet { updateInputPolicy() }
     }
@@ -69,7 +70,10 @@ final class DesktopNotchHostingView<Content: View>: NSHostingView<Content> {
     private var windowMoveObserver: NSObjectProtocol?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if window != nil, newWindow == nil { entrance?.cancel() }
+        if window != nil, newWindow == nil {
+            onDetach?()
+            entrance?.cancel()
+        }
         super.viewWillMove(toWindow: newWindow)
     }
 

@@ -406,7 +406,12 @@ enum PreferenceCompatibility {
     }
 }
 
+extension TabSwitchingModifier: Defaults.Serializable {}
+
 extension Defaults.Keys {
+    static let tabSwitchingEnabled = Key<Bool>("tabSwitchingEnabled", default: true)
+    static let tabSwitchingModifier = Key<TabSwitchingModifier>("tabSwitchingModifier", default: .command)
+
     // MARK: General
     static let appLanguage = Key<AppLanguage>("appLanguage", default: .system)
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)

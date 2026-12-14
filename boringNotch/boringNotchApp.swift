@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var quickShareService = QuickShareService.shared
     var closeNotchTask: Task<Void, Never>?
     private lazy var windowManager = NotchWindowManager(camera: camera)
+    private lazy var tabSwitchingController = TabSwitchingController(manager: windowManager)
     private lazy var notificationActivitySource = NotificationActivitySource(
         center: .shared,
         notifications: SystemNotificationManager.shared.$activeNotification.eraseToAnyPublisher(),
@@ -336,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             screenUnlockedObserver = nil
         }
         MainActor.assumeIsolated {
+            tabSwitchingController.stop()
             peekPolicySubscriptions.removeAll()
             windowManager.onDesktopTargetsChanged = nil
             lockScreenWidgetController.stop()
@@ -382,6 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        tabSwitchingController.start()
         // Publish before Settings discovery or secure-host observation. The registry
         // retains the provider; each mount observes the existing shared music model.
         NowPlayingLockScreenWidgetProvider(music: MusicManager.shared).register(in: .shared)

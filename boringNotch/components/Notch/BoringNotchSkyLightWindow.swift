@@ -37,6 +37,42 @@ extension SkyLightOperator {
 }
 
 class BoringNotchSkyLightWindow: NSPanel, ExtensionTabInputHosting {
+    var onTabWorkspaceChanged: (() -> Void)?
+    private(set) var tabWorkspaceWithdrawn = false
+
+    override var contentView: NSView? {
+        didSet { onTabWorkspaceChanged?() }
+    }
+
+    override var alphaValue: CGFloat {
+        didSet { onTabWorkspaceChanged?() }
+    }
+
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        onTabWorkspaceChanged?()
+    }
+
+    override func orderFrontRegardless() {
+        super.orderFrontRegardless()
+        onTabWorkspaceChanged?()
+    }
+
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        super.order(place, relativeTo: otherWin)
+        onTabWorkspaceChanged?()
+    }
+
+    func withdrawTabWorkspace() {
+        tabWorkspaceWithdrawn = true
+        onTabWorkspaceChanged?()
+    }
+
+    override func close() {
+        withdrawTabWorkspace()
+        super.close()
+    }
+
     private var isSkyLightEnabled: Bool = false
     let extensionTabInput = ExtensionTabInputScope()
 
@@ -99,6 +135,7 @@ class BoringNotchSkyLightWindow: NSPanel, ExtensionTabInputHosting {
 
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: self)
             .sink { [weak self] _ in
+                self?.withdrawTabWorkspace()
                 self?.cleanupObservers()
             }
             .store(in: &observers)
@@ -172,7 +209,9 @@ class BoringNotchSkyLightWindow: NSPanel, ExtensionTabInputHosting {
         }
     }
 
-    var isInputSuppressed = false
+    var isInputSuppressed = false {
+        didSet { onTabWorkspaceChanged?() }
+    }
 
     override func sendEvent(_ event: NSEvent) {
         guard !isInputSuppressed else { return }

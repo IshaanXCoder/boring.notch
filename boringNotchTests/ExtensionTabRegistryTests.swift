@@ -110,6 +110,29 @@ final class ExtensionTabRegistryTests: XCTestCase {
         XCTAssertTrue(source.requests.isEmpty, "Registration must not create content or steal focus")
     }
 
+    func testTabSwitchingSharesEligiblePublicationOrderAndRemovalFallback() {
+        let registry = ExtensionTabRegistry()
+        let source = TabSource()
+        source.presentations = [.regular, .compact]
+        registry.replace(providerID: "z", tabs: [descriptor("z", title: "A")], source: source)
+        registry.replace(providerID: "a", tabs: [
+            .init(id: "second", title: "Z", symbol: "square", presentations: [.regular, .compact]),
+            descriptor("first", title: "B")
+        ], source: source)
+        let regular = NotchTabSwitching.tabs(shelfEnabled: true, extensionIDs: registry.tabs(for: .regular).map(\.id))
+        XCTAssertEqual(regular, [.home, .shelf,
+            .extensionTab(.init(providerID: "a", localID: "second")),
+            .extensionTab(.init(providerID: "a", localID: "first")),
+            .extensionTab(.init(providerID: "z", localID: "z"))])
+        let compact = NotchTabSwitching.tabs(shelfEnabled: false, extensionIDs: registry.tabs(for: .compact).map(\.id))
+        XCTAssertEqual(compact, [.home, .extensionTab(.init(providerID: "a", localID: "second"))])
+        source.presentations = [.regular]
+        XCTAssertTrue(registry.tabs(for: .compact).isEmpty, "Runtime support is required as well as descriptor support")
+        registry.remove(providerID: "a")
+        XCTAssertEqual(regular[2].reconciled(availableExtensionTabs: Set(registry.tabs.map(\.id))), .home)
+        XCTAssertTrue(source.requests.isEmpty)
+    }
+
     func testIdenticalPublicationDoesNotChurnAndMetadataKeepsContentIdentity() throws {
         let registry = ExtensionTabRegistry()
         let source = TabSource()
