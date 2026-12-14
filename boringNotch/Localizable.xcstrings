@@ -9946,6 +9946,9 @@
     "Disable extension" : {
 
     },
+    "Disable shortcut auto-close timer" : {
+
+    },
     "Disabled" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -28988,6 +28991,9 @@
           }
         }
       }
+    },
+    "Skips the 3-second timer for the next shortcut opening. Hover exit, file drops, gestures, and other normal dismissal behavior still apply." : {
+
     },
     "Slider color" : {
       "localizations" : {

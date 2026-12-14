@@ -21,6 +21,8 @@ final class BoringViewModel: NSObject, ObservableObject {
     @Published var isRetiringDesktop = false
 
     var cancellables: Set<AnyCancellable> = []
+    private var shortcutCloseTask: Task<Void, Never>?
+    private var shortcutCloseGeneration: UUID?
 
     @Published var hideOnClosed: Bool = true
 
@@ -41,6 +43,7 @@ final class BoringViewModel: NSObject, ObservableObject {
     }
 
     func destroy() {
+        cancelShortcutCloseTimer()
         cancellables.forEach { $0.cancel() }
         cancellables.removeAll()
     }
@@ -177,6 +180,7 @@ final class BoringViewModel: NSObject, ObservableObject {
     func open() -> Bool {
         guard !isRetiringDesktop, !coordinator.firstLaunch, notchState != .open else { return false }
 
+        cancelShortcutCloseTimer()
         self.notchSize = openNotchSize
         self.notchState = .open
 
@@ -191,6 +195,7 @@ final class BoringViewModel: NSObject, ObservableObject {
         if !isRetiringDesktop && SharingStateManager.shared.preventNotchClose {
             return
         }
+        cancelShortcutCloseTimer()
         // The camera is on-demand: the notch closing always ends capture.
         // Intent clears too, so no recovery path can reopen it while closed.
         camera.stopSession()
@@ -211,6 +216,42 @@ final class BoringViewModel: NSObject, ObservableObject {
             coordinator.currentView = .shelf
         } else if !coordinator.openLastTabByDefault {
             coordinator.currentView = .home
+        }
+    }
+
+    func cancelShortcutCloseTimer() {
+        shortcutCloseGeneration = nil
+        shortcutCloseTask?.cancel()
+        shortcutCloseTask = nil
+    }
+
+    /// Only shortcut openings sample the preference; ordinary dismissals stay unchanged.
+    @MainActor
+    func toggleFromShortcut(
+        host: NSWindow?,
+        isCurrentHost: @escaping @MainActor (NSWindow, BoringViewModel) -> Bool,
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        if notchState == .open {
+            cancelShortcutCloseTimer()
+            close()
+            return
+        }
+        guard open() else { return }
+        guard !Defaults[.notchShortcutNoTimeout], let host else { return }
+
+        let generation = UUID()
+        shortcutCloseGeneration = generation
+        shortcutCloseTask = Task { @MainActor [weak self, weak host] in
+            do { try await sleep(.seconds(3)) } catch { return }
+            guard !Task.isCancelled, let self,
+                  self.shortcutCloseGeneration == generation else { return }
+            // Clear only our ownership, even when sharing vetoes the normal close.
+            self.shortcutCloseTask = nil
+            self.shortcutCloseGeneration = nil
+            guard self.notchState == .open, let host,
+                  isCurrentHost(host, self) else { return }
+            self.close()
         }
     }
 

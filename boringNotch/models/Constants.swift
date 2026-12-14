@@ -409,6 +409,7 @@ enum PreferenceCompatibility {
 extension TabSwitchingModifier: Defaults.Serializable {}
 
 extension Defaults.Keys {
+    static let notchShortcutNoTimeout = Key<Bool>("notchShortcutNoTimeout", default: false)
     static let tabSwitchingEnabled = Key<Bool>("tabSwitchingEnabled", default: true)
     static let tabSwitchingModifier = Key<TabSwitchingModifier>("tabSwitchingModifier", default: .command)
 

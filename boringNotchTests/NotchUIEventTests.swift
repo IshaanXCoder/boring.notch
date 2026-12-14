@@ -9,6 +9,7 @@
 
 import XCTest
 import Combine
+import Defaults
 import SwiftUI
 @testable import boringNotch
 
@@ -103,6 +104,156 @@ final class PlaybackStateTests: XCTestCase {
         b = a
         b.currentTime += 1
         XCTAssertNotEqual(a, b, "position changes must be visible to == to drive UI updates")
+    }
+}
+
+@MainActor final class ShortcutTimeoutTests: XCTestCase {
+    /// Deliberately ignores cancellation to exercise queued/stale wakeups.
+    private final class Sleeper {
+        var waits: [(Duration, CheckedContinuation<Void, Never>)] = []
+        func sleep(_ duration: Duration) async {
+            await withCheckedContinuation { waits.append((duration, $0)) }
+        }
+        func wake(_ index: Int) { waits[index].1.resume() }
+    }
+
+    private func settle() async {
+        for _ in 0..<30 { await Task.yield() }
+    }
+
+    private func withPreferences(_ body: () async -> Void) async {
+        let oldPreference = Defaults[.notchShortcutNoTimeout]
+        let oldFirstLaunch = BoringViewCoordinator.shared.firstLaunch
+        let oldSharing = SharingStateManager.shared.preventNotchClose
+        defer {
+            Defaults[.notchShortcutNoTimeout] = oldPreference
+            BoringViewCoordinator.shared.firstLaunch = oldFirstLaunch
+            SharingStateManager.shared.preventNotchClose = oldSharing
+        }
+        Defaults[.notchShortcutNoTimeout] = false
+        BoringViewCoordinator.shared.firstLaunch = false
+        SharingStateManager.shared.preventNotchClose = false
+        await body()
+    }
+
+    func testDefaultDeadlineAndPreferenceAppliesOnlyToNextOpening() async {
+        await withPreferences {
+            XCTAssertFalse(Defaults.Keys.notchShortcutNoTimeout.defaultValue)
+            let model = BoringViewModel(camera: CameraModel())
+            let host = NSWindow()
+            let sleeper = Sleeper()
+            defer { model.destroy() }
+            model.toggleFromShortcut(host: host, isCurrentHost: { _, _ in true }, sleep: sleeper.sleep)
+            await settle()
+            XCTAssertEqual(sleeper.waits.count, 1)
+            guard sleeper.waits.count == 1 else { return }
+            XCTAssertEqual(sleeper.waits[0].0, .seconds(3))
+            Defaults[.notchShortcutNoTimeout] = true
+            sleeper.wake(0)
+            await settle()
+            XCTAssertEqual(model.notchState, .closed)
+            model.toggleFromShortcut(host: host, isCurrentHost: { _, _ in true }, sleep: sleeper.sleep)
+            await settle()
+            XCTAssertEqual(model.notchState, .open)
+            XCTAssertEqual(sleeper.waits.count, 1)
+            Defaults[.notchShortcutNoTimeout] = false
+            await settle()
+            XCTAssertEqual(sleeper.waits.count, 1)
+            model.toggleFromShortcut(host: host, isCurrentHost: { _, _ in true }, sleep: sleeper.sleep)
+            XCTAssertEqual(model.notchState, .closed)
+        }
+    }
+
+    func testIndependentTargetsAndStaleCompletionCannotClearNewTimer() async {
+        await withPreferences {
+            let a = BoringViewModel(camera: CameraModel())
+            let b = BoringViewModel(camera: CameraModel())
+            let hostA = NSWindow(), hostB = NSWindow()
+            let sleeper = Sleeper()
+            defer { a.destroy(); b.destroy() }
+            a.toggleFromShortcut(host: hostA, isCurrentHost: { _, _ in true }, sleep: sleeper.sleep)
+            await settle()
+            b.toggleFromShortcut(host: hostB, isCurrentHost: { _, _ in true }, sleep: sleeper.sleep)
+            await settle()
+            guard sleeper.waits.count == 2 else { XCTFail("missing independent timers"); return }
+            a.close()
+            a.toggleFromShortcut(host: hostA, isCurrentHost: { _, _ in true }, sleep: sleeper.sleep)
+            await settle()
+            guard sleeper.waits.count == 3 else { XCTFail("missing replacement timer"); return }
+            sleeper.wake(0)
+            await settle()
+            XCTAssertEqual(a.notchState, .open)
+            sleeper.wake(1)
+            await settle()
+            XCTAssertEqual(b.notchState, .closed)
+            XCTAssertEqual(a.notchState, .open)
+            sleeper.wake(2)
+            await settle()
+            XCTAssertEqual(a.notchState, .closed)
+        }
+    }
+
+    func testHostReplacementAndCancellationAfterWakeRejectExpiry() async {
+        await withPreferences {
+            let model = BoringViewModel(camera: CameraModel())
+            let original = NSWindow(), replacement = NSWindow()
+            var current = original
+            let sleeper = Sleeper()
+            defer { model.destroy() }
+            let valid: @MainActor (NSWindow, BoringViewModel) -> Bool = { window, candidate in
+                window === current && candidate === model
+            }
+            model.toggleFromShortcut(host: original, isCurrentHost: valid, sleep: sleeper.sleep)
+            await settle()
+            guard sleeper.waits.count == 1 else { XCTFail("missing timer"); return }
+            current = replacement // Same reusable model, different native host.
+            sleeper.wake(0)
+            await settle()
+            XCTAssertEqual(model.notchState, .open)
+            model.close()
+            model.toggleFromShortcut(host: replacement, isCurrentHost: valid, sleep: sleeper.sleep)
+            await settle()
+            guard sleeper.waits.count == 2 else { XCTFail("missing timer"); return }
+            sleeper.wake(1)
+            // Main actor has not yielded: cancel after wake, before final mutation.
+            model.cancelShortcutCloseTimer()
+            await settle()
+            XCTAssertEqual(model.notchState, .open)
+            model.close()
+            model.toggleFromShortcut(host: replacement, isCurrentHost: valid, sleep: sleeper.sleep)
+            await settle()
+            guard sleeper.waits.count == 3 else { XCTFail("missing timer"); return }
+            model.destroy()
+            sleeper.wake(2)
+            await settle()
+            XCTAssertEqual(model.notchState, .open)
+        }
+    }
+
+    func testSharingVetoAndRetirementRemainNormalClosePolicy() async {
+        await withPreferences {
+            let model = BoringViewModel(camera: CameraModel())
+            let host = NSWindow()
+            let sleeper = Sleeper()
+            defer { model.destroy() }
+            model.toggleFromShortcut(host: host, isCurrentHost: { _, _ in true }, sleep: sleeper.sleep)
+            await settle()
+            guard sleeper.waits.count == 1 else { XCTFail("missing timer"); return }
+            SharingStateManager.shared.preventNotchClose = true
+            model.close()
+            XCTAssertEqual(model.notchState, .open)
+            sleeper.wake(0)
+            await settle()
+            XCTAssertEqual(model.notchState, .open)
+            SharingStateManager.shared.preventNotchClose = false
+            await settle()
+            XCTAssertEqual(model.notchState, .open, "expiry must not retry a vetoed close")
+            SharingStateManager.shared.preventNotchClose = true
+            model.isRetiringDesktop = true
+            model.close()
+            XCTAssertEqual(model.notchState, .closed)
+            XCTAssertFalse(model.open())
+        }
     }
 }
 

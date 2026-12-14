@@ -41,6 +41,15 @@ final class NotchWindowManager {
         return primaryWindow.map { [($0, primaryViewModel)] } ?? []
     }
 
+    func desktopHost(for model: BoringViewModel) -> NSWindow? {
+        tabWorkspaceHosts.first { $0.1 === model }?.0
+    }
+
+    private func cancelShortcutCloseTimers() {
+        primaryViewModel.cancelShortcutCloseTimer()
+        for context in contexts.values { context.viewModel.cancelShortcutCloseTimer() }
+    }
+
     /// Only actual desktop hosts, not every connected screen or secure window.
     var hostedDesktopDisplayIDs: Set<String> {
         guard !isScreenLocked else { return [] }
@@ -112,6 +121,7 @@ final class NotchWindowManager {
                 guard let self else { return }
                 self.lockedPresentationState.session = session
                 if !session.isAwake || !session.isSessionActive {
+                    self.cancelShortcutCloseTimers()
                     self.passiveHandoffs.cancelAll()
                     self.cancelUnlock()
                 }
@@ -366,6 +376,10 @@ final class NotchWindowManager {
     // MARK: - Window lifecycle
 
     private func disableDesktopInput(_ window: NSWindow) {
+        if primaryWindow === window { primaryViewModel.cancelShortcutCloseTimer() }
+        for context in contexts.values where context.window === window {
+            context.viewModel.cancelShortcutCloseTimer()
+        }
         (window.contentView as? any DesktopNotchInputHosting)?.inputEnabled = false
         PassiveNotchHandoffs.disableDesktopInput(in: window) {
             if let panel = window as? BoringNotchSkyLightWindow {
@@ -391,6 +405,7 @@ final class NotchWindowManager {
             + contexts.values.compactMap { context in
                 context.window.map { ($0, context.viewModel) }
             }
+        cancelShortcutCloseTimers()
         primaryWindow = nil
         for id in Array(contexts.keys) { contexts[id]?.window = nil }
         // Disable EVERY host before retaining/animating any actual desktop content.
@@ -439,6 +454,7 @@ final class NotchWindowManager {
 
         if shouldCleanupMulti {
             for (uuid, context) in contexts {
+                context.viewModel.cancelShortcutCloseTimer()
                 if let window = context.window { disableDesktopInput(window) }
                 context.window?.close()
                 if let window = context.window {
@@ -448,6 +464,7 @@ final class NotchWindowManager {
                 contexts.removeValue(forKey: uuid)
             }
         } else {
+            primaryViewModel.cancelShortcutCloseTimer()
             primaryDragDetector?.stopMonitoring()
             primaryDragDetector = nil
             if let window = primaryWindow {
@@ -471,6 +488,7 @@ final class NotchWindowManager {
               lockedPresentationState.session.isAwake, lockedPresentationState.session.isSessionActive,
               screen.displayUUID.map({ reverseHandoffs.canRestoreDesktop(on: $0) }) ?? !hasPendingUnlock
         else { return nil }
+        viewModel.cancelShortcutCloseTimer()
         let rect = NSRect(x: 0, y: 0, width: windowSize.width, height: windowSize.height)
         let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel, .utilityWindow, .hudWindow]
 
@@ -547,6 +565,7 @@ final class NotchWindowManager {
 
             // Remove windows for screens that no longer exist
             for uuid in contexts.keys where !currentScreenUUIDs.contains(uuid) {
+                contexts[uuid]?.viewModel.cancelShortcutCloseTimer()
                 if let window = contexts[uuid]?.window {
                     disableDesktopInput(window)
                     window.close()
@@ -602,6 +621,7 @@ final class NotchWindowManager {
             }
 
             guard let selectedScreen, let selectedUUID = selectedScreen.displayUUID else {
+                primaryViewModel.cancelShortcutCloseTimer()
                 if let window = primaryWindow {
                     primaryWindow = nil
                     discardPassiveHost(window)
@@ -612,6 +632,9 @@ final class NotchWindowManager {
             guard reverseHandoffs.canRestoreDesktop(on: selectedUUID) else { return }
             coordinator.selectedScreenUUID = selectedUUID
 
+            if primaryViewModel.screenUUID != selectedUUID {
+                primaryViewModel.cancelShortcutCloseTimer()
+            }
             primaryViewModel.screenUUID = selectedScreen.displayUUID
             primaryViewModel.notchSize = getClosedNotchSize(screenUUID: selectedScreen.displayUUID)
 
@@ -778,6 +801,7 @@ final class NotchWindowManager {
     }
 
     func cleanup() {
+        cancelShortcutCloseTimers()
         _ = lockedPresentationState.beginTransition(locked: false)
         activitySubscriptions.removeAll()
         retirementEligibility = nil

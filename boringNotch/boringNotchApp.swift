@@ -138,7 +138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     var quickShareService = QuickShareService.shared
-    var closeNotchTask: Task<Void, Never>?
     private lazy var windowManager = NotchWindowManager(camera: camera)
     private lazy var tabSwitchingController = TabSwitchingController(manager: windowManager)
     private lazy var notificationActivitySource = NotificationActivitySource(
@@ -519,29 +518,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
 
-                self.closeNotchTask?.cancel()
-                self.closeNotchTask = nil
-
-                switch viewModel.notchState {
-                case .closed:
-                    var didOpen = false
-                    await MainActor.run {
-                        didOpen = viewModel.open()
-                    }
-                    guard didOpen else { return }
-
-                    let task = Task { [weak viewModel] in
-                        do {
-                            try await Task.sleep(for: .seconds(3))
-                            await MainActor.run {
-                                viewModel?.close()
-                            }
-                        } catch { }
-                    }
-                    self.closeNotchTask = task
-                case .open:
-                    await MainActor.run {
-                        viewModel.close()
+                await MainActor.run {
+                    let manager = self.windowManager
+                    viewModel.toggleFromShortcut(host: manager.desktopHost(for: viewModel)) {
+                        [weak manager] window, model in
+                        manager?.desktopHost(for: model) === window
                     }
                 }
             }
