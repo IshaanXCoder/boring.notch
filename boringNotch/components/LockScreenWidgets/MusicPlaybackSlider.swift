@@ -10,7 +10,8 @@ struct MusicPlaybackTimeline<Content: View>: View {
     @ViewBuilder let content: (Date) -> Content
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: playbackRate > 0 ? 0.2 : nil)) { context in
+        // nil means display cadence, not stopped. A paused player needs no ticks.
+        TimelineView(.animation(minimumInterval: 0.2, paused: !(playbackRate > 0))) { context in
             content(context.date)
         }
     }
@@ -76,7 +77,12 @@ struct MusicPlaybackSlider: View {
             .foregroundColor(timeLabelColor)
             .font(labelFont)
         }
+        .onAppear { synchronizePosition() }
         .onChange(of: currentDate) { synchronizePosition() }
+        // Paused players still publish seeks/track changes; those are events,
+        // not a reason to keep an animation clock running.
+        .onChange(of: timestampDate) { synchronizePosition() }
+        .onChange(of: duration) { synchronizePosition() }
         .onDisappear { dragging = false }
     }
 }

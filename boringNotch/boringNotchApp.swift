@@ -86,7 +86,10 @@ struct DynamicNotchApp: App {
                 }
                 NSLog("Failed to migrate legacy Boring Notch app bundle at %@", sourceURL.path)
             }
+            // Personal artifacts are updated from the fork, not the upstream feed.
+            #if !BN_PERSONAL_BUILD
             updaterController.startUpdater()
+            #endif
         }
     }
 

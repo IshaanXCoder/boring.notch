@@ -32,7 +32,8 @@ final class ImageService: ImageServiceProtocol {
     }
 
     private static func makeArtworkCache() -> URLCache {
-        let memoryCapacity = 50 * 1024 * 1024
+        // Artwork is cheap to reuse from disk; keep the RAM tier small on 8 GB Macs.
+        let memoryCapacity = 8 * 1024 * 1024
         do {
             // LaunchServices starts apps with cwd=/; a relative diskPath
             // cannot create its database there. Use the native user cache root.

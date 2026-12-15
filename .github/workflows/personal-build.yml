@@ -1,0 +1,85 @@
+name: Personal macOS Release
+
+on:
+  push:
+    branches: ['ishaan/usage-and-performance']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    if: github.repository == 'IshaanXCoder/boring.notch'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DERIVED_DATA: ${{ runner.temp }}/notch-derived
+      PACKAGE_CACHE: ${{ runner.temp }}/notch-packages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          uname -m
+
+      - name: Build optimized Apple Silicon app
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project boringNotch.xcodeproj -scheme boringNotch \
+            -configuration Release -destination 'generic/platform=macOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            -clonedSourcePackagesDirPath "$PACKAGE_CACHE" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' DEVELOPMENT_TEAM='' \
+            'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) BN_LOCAL_ADHOC_EXTENSIONS BN_PERSONAL_BUILD' \
+            2>&1 | tee "$RUNNER_TEMP/notch-build.log"
+
+      - name: Test host activity and widget contracts
+        run: swift test -c release --jobs 2
+
+      - name: Build and check native usage tracker
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash extensions/ai-usage/build.sh
+          BIN="$(swift build --package-path extensions/ai-usage -c release --show-bin-path)"
+          "$BIN/UsageChecks"
+          python3 extensions/ai-usage/smoke.py \
+            extensions/ai-usage/dist/org.local.boringnotch.ai-usage.bnplugin/Contents/MacOS/AIUsage
+          extensions/ai-usage/dist/notch-usage --demo --output "$RUNNER_TEMP/usage-demo/usage.json"
+
+      - name: Sign and package personal build
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ github.sha }}
+        run: bash scripts/package-personal-build.sh
+
+      - name: Upload app and tracker
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: BoringNotch-Ishaan-arm64
+          path: personal-release/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: personal-build-log
+          path: ${{ runner.temp }}/notch-build.log
+          if-no-files-found: ignore
+          retention-days: 7

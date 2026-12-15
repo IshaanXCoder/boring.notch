@@ -30,7 +30,15 @@ final class LyricsService: ObservableObject {
     private let lyricsCache = NSCache<NSString, LyricsEntry>()
     private var currentFetchTask: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        lyricsCache.countLimit = 50
+        lyricsCache.totalCostLimit = 2 * 1024 * 1024
+    }
+
+    private func cacheLyrics(plain: String, synced: [(time: Double, text: String)], key: String) {
+        let cost = plain.utf8.count + synced.reduce(0) { $0 + $1.text.utf8.count + 32 }
+        lyricsCache.setObject(LyricsEntry(plain: plain, synced: synced), forKey: key as NSString, cost: cost)
+    }
 
     // MARK: - Public API
 
@@ -68,7 +76,7 @@ final class LyricsService: ObservableObject {
                         self.currentLyrics = lyrics
                         self.syncedLyrics = []
                         self.isFetchingLyrics = false
-                        self.lyricsCache.setObject(LyricsEntry(plain: lyrics, synced: []), forKey: cacheKey as NSString)
+                        self.cacheLyrics(plain: lyrics, synced: [], key: cacheKey)
                     }
                     return
                 }
@@ -84,7 +92,7 @@ final class LyricsService: ObservableObject {
                 self.syncedLyrics = webResult.synced
                 self.isFetchingLyrics = false
                 if !webResult.plain.isEmpty {
-                    self.lyricsCache.setObject(LyricsEntry(plain: webResult.plain, synced: webResult.synced), forKey: cacheKey as NSString)
+                    self.cacheLyrics(plain: webResult.plain, synced: webResult.synced, key: cacheKey)
                 }
             }
         }

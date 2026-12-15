@@ -21,6 +21,7 @@ actor ThumbnailService {
 
     private init() {
         cache.countLimit = maxCacheSize
+        cache.totalCostLimit = 16 * 1024 * 1024
     }
 
     func thumbnail(for url: URL, size: CGSize) async -> CGImage? {
@@ -40,7 +41,8 @@ actor ThumbnailService {
             let sendableImage = await generateQuickLookThumbnail(for: url, size: size)
 
             if let validImage = sendableImage {
-                cache.setObject(validImage, forKey: cacheKey)
+                cache.setObject(validImage, forKey: cacheKey,
+                                cost: validImage.bytesPerRow * validImage.height)
             }
 
             pendingRequests[stringKey] = nil
