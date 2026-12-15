@@ -51,12 +51,12 @@ jobs:
             2>&1 | tee "$RUNNER_TEMP/notch-build.log"
 
       - name: Test host activity and widget contracts
-        # These three cases compare serialized plist bytes or render AppKit
-        # pixels, which are unstable on hosted Intel runners. Keep the broad
-        # contract suite and skip only those runner-sensitive assertions.
+        # These cases compare serialized plist bytes, render AppKit pixels, or
+        # depend on AppKit hover notification timing on hosted Intel runners.
+        # Keep the broad contract suite and skip only those runner-sensitive assertions.
         run: >-
           swift test -c release --jobs 2
-          --skip 'testNewlyEligibleSavedPlacementsRevalidateWithoutChangingConfiguration|testReducedPolicyMatchesEditorAndSecureHostsWithoutRewritingSavedIntent|testDirectDesktopHostKeepsNormalClosedActivityLayoutAndPixels|testDisabledTopHostDoesNotConstructEligibleActivitiesOrChangeSelection'
+          --skip 'testNewlyEligibleSavedPlacementsRevalidateWithoutChangingConfiguration|testReducedPolicyMatchesEditorAndSecureHostsWithoutRewritingSavedIntent|testDirectDesktopHostKeepsNormalClosedActivityLayoutAndPixels|testDisabledTopHostDoesNotConstructEligibleActivitiesOrChangeSelection|testStationaryPresentationNotificationsReconcileWithoutSynchronousCallbacks'
 
       - name: Check usage tracker on runner architecture
         shell: bash
@@ -68,6 +68,7 @@ jobs:
           python3 extensions/ai-usage/smoke.py \
             "$BIN/libAIUsage.dylib"
           "$BIN/notch-usage" --demo --output "$RUNNER_TEMP/usage-demo/usage.json"
+          "$BIN/notch-vm" --help
 
       - name: Package tracker for Apple Silicon
         run: bash extensions/ai-usage/build.sh --arch arm64

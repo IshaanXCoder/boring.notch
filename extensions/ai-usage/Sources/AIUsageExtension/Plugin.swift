@@ -166,14 +166,19 @@ struct UsageView: View {
 @MainActor
 private final class Plugin {
     let model = UsageModel()
-    lazy var settings = NSHostingController(rootView: UsageView(model: model, settings: true))
+    let vmModel = VMWorkspaceModel()
+    lazy var settings = NSHostingController(rootView: VStack {
+        UsageView(model: model, settings: true)
+        Divider()
+        VMWorkspaceView(model: vmModel, settings: true)
+    })
     var buffer: UnsafeMutablePointer<CChar>?
     func tabs() -> UnsafePointer<CChar>? {
         free(buffer)
-        buffer = strdup("{\"tabs\":[{\"id\":\"usage\",\"title\":\"AI Usage\",\"symbol\":\"chart.bar\",\"presentations\":[\"regular\",\"compact\"]}]}")
+        buffer = strdup("{\"tabs\":[{\"id\":\"usage\",\"title\":\"AI Usage\",\"symbol\":\"chart.bar\",\"presentations\":[\"regular\",\"compact\"]},{\"id\":\"workspace\",\"title\":\"Workspace\",\"symbol\":\"cloud\",\"presentations\":[\"regular\",\"compact\"]}]}")
         return buffer.map { UnsafePointer($0) }
     }
-    func stop() { model.stop(); free(buffer); buffer = nil }
+    func stop() { model.stop(); vmModel.stop(); free(buffer); buffer = nil }
 }
 
 @_cdecl("bn_extension_create_v1") @MainActor
@@ -192,7 +197,9 @@ public func update(_ pointer: UnsafeMutableRawPointer, _ bytes: UnsafePointer<UI
 public func event(_ pointer: UnsafeMutableRawPointer, _ name: UnsafePointer<CChar>) {
     guard Thread.isMainThread else { return }
     let model = Unmanaged<Plugin>.fromOpaque(pointer).takeUnretainedValue().model
+    let vmModel = Unmanaged<Plugin>.fromOpaque(pointer).takeUnretainedValue().vmModel
     model.receive(String(cString: name))
+    vmModel.receive(String(cString: name))
 }
 @_cdecl("bn_extension_tabs_v1") @MainActor
 public func tabs(_ pointer: UnsafeMutableRawPointer) -> UnsafePointer<CChar>? {
@@ -201,9 +208,13 @@ public func tabs(_ pointer: UnsafeMutableRawPointer) -> UnsafePointer<CChar>? {
 }
 @_cdecl("bn_extension_tab_view_v1") @MainActor
 public func tabView(_ pointer: UnsafeMutableRawPointer, _ id: UnsafePointer<CChar>, _ display: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
-    guard Thread.isMainThread, String(cString: id) == "usage" else { return nil }
+    guard Thread.isMainThread else { return nil }
     let plugin = Unmanaged<Plugin>.fromOpaque(pointer).takeUnretainedValue()
-    return Unmanaged.passRetained(NSHostingController(rootView: UsageView(model: plugin.model))).toOpaque()
+    switch String(cString: id) {
+    case "usage": return Unmanaged.passRetained(NSHostingController(rootView: UsageView(model: plugin.model))).toOpaque()
+    case "workspace": return Unmanaged.passRetained(NSHostingController(rootView: VMWorkspaceView(model: plugin.vmModel))).toOpaque()
+    default: return nil
+    }
 }
 @_cdecl("bn_extension_tab_view_v2") @MainActor
 public func tabViewV2(_ pointer: UnsafeMutableRawPointer, _ id: UnsafePointer<CChar>, _ context: UnsafePointer<CChar>) -> UnsafeMutableRawPointer? {

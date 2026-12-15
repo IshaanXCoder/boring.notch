@@ -1,6 +1,6 @@
 # AI Usage for Boring Notch
 
-A native Swift extension for **subscription quota remaining, reset times, and daily local CLI token history**. No Electron, embedded browser, Node runtime, server, or persistent helper process.
+A native Swift extension for subscription quota remaining, reset times, daily local CLI token history, and a **Google Cloud VM workspace tab**. No Electron, embedded browser, Node runtime, or app-side access to CLI credentials.
 
 The existing host is sandboxed. A short-lived, unsandboxed collector reads the coding tools’ credentials/logs and writes a summary. The extension reads only that summary folder, explicitly selected with the macOS file picker. This avoids weakening the host sandbox or asking the extension to access your CLI credentials.
 
@@ -18,6 +18,12 @@ swift run --jobs 2 UsageChecks
 Install `dist/AIUsage-development.zip` in **Settings → Extensions**. This is an ad-hoc signed local extension: the host must be a Debug build with development extensions enabled, or a personal optimized Release built with `BN_LOCAL_ADHOC_EXTENSIONS` as described in [the host guide](../../docs/extensions.md#personal-optimized-release-opt-in). Default official Release builds reject this package. No host signing policy is changed by this extension.
 
 Open **AI Usage → Settings**, click **Choose summary folder**, and select `/private/tmp/notch-usage-demo`. The expanded notch gains an **AI Usage** tab; scroll for daily history. The file is called `usage.json`.
+
+## Google Cloud VM tab
+
+The extension adds a **Workspace** tab for `workspace-ishaan` in project `paddox-dev`, zone `asia-south1-a`. Install the included helper from the extracted build folder with `./install-vm-helper.sh`; it copies a small Swift command to Application Support and registers a per-user LaunchAgent that wakes once a minute, runs `gcloud`, writes `vm-status.json`, and exits. In **AI Usage → Settings → Workspace**, select `~/Library/Application Support/BoringNotchVM`. Start and Stop buttons queue fixed gcloud operations for the helper. It uses the active `gcloud` login and does not read credentials inside the app or install anything on the VM.
+
+CPU utilization comes from Cloud Monitoring's built-in Compute Engine metric and may lag several minutes. Free disk space is shown when the VM already has the Google Cloud Ops Agent sending `agent.googleapis.com/disk/bytes_used`; this build does not install or reconfigure that agent. Missing Monitoring permissions or guest metrics show as unavailable. The status helper polls every 60 seconds, skips metrics while the VM is stopped, and has a 20-second gcloud command timeout. Run `./uninstall-vm-helper.sh` to remove its LaunchAgent; status files stay in Application Support.
 
 For your accounts, sign into Codex and Claude Code first, then run:
 

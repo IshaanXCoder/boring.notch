@@ -35,8 +35,12 @@ codesign --force --sign - --options runtime \
 codesign --verify --deep --strict --all-architectures "$app"
 
 cp extensions/ai-usage/dist/notch-usage "$payload/notch-usage"
-cp extensions/ai-usage/dist/AIUsage-development.zip "$payload/AIUsage-development.zip"
+cp extensions/ai-usage/dist/notch-vm "$payload/notch-vm"
+cp extensions/ai-usage/dist/AIUsageAndWorkspace-development.zip "$payload/AIUsageAndWorkspace-development.zip"
 cp extensions/ai-usage/README.md "$payload/Tracker-README.md"
+cp extensions/ai-usage/install-vm-helper.sh "$payload/install-vm-helper.sh"
+cp extensions/ai-usage/uninstall-vm-helper.sh "$payload/uninstall-vm-helper.sh"
+chmod +x "$payload/install-vm-helper.sh" "$payload/uninstall-vm-helper.sh"
 printf '%s\n' "$SOURCE_SHA" > "$payload/SOURCE_COMMIT.txt"
 cat > "$payload/START-HERE.txt" <<'TXT'
 Boring Notch — Ishaan personal Release (Apple Silicon)
@@ -44,14 +48,18 @@ Boring Notch — Ishaan personal Release (Apple Silicon)
 1. Quit the existing Boring Notch before using this build. Keep a backup if replacing it.
 2. Move Boring Notch.app to a stable location and open it. This is locally/ad-hoc
    signed, not notarized; macOS may require Privacy & Security > Open Anyway.
-3. Settings > Extensions: install AIUsage-development.zip and review its local
+3. Settings > Extensions: install AIUsageAndWorkspace-development.zip and review its local
    extension approval. The personal build explicitly supports local extensions.
 4. Run the included collector from Terminal:
    ./notch-usage --output "$HOME/Library/Application Support/NotchUsage/usage.json"
    For Claude Keychain consent, run manually with --allow-keychain-prompt.
 5. AI Usage extension settings: choose ~/Library/Application Support/NotchUsage.
+6. To show and control the GCE VM, run ./install-vm-helper.sh. In the extension
+   settings, choose ~/Library/Application Support/BoringNotchVM for Workspace.
+   CPU comes from Cloud Monitoring; guest disk free space requires the Ops Agent.
 
-The collector runs once and exits. Tracker-README.md describes optional scheduling.
+The gcloud helper runs briefly every minute and exits. The usage collector runs
+when invoked; Tracker-README.md covers its optional schedule and VM requirements.
 The app keeps its sandbox and original feature entitlements. Built-in upstream
 updates are disabled for this personal build so they cannot replace your fork.
 Quota access still depends on your CLI logins, network, and Claude Team usage scope.
