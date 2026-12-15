@@ -15,7 +15,9 @@ concurrency:
 jobs:
   release:
     if: github.repository == 'IshaanXCoder/boring.notch'
-    runs-on: macos-15
+    # Use the Intel pool while hosted ARM runners have capacity constraints.
+    # Xcode still builds an arm64 app; the tracker is cross-compiled below.
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,16 +52,19 @@ jobs:
       - name: Test host activity and widget contracts
         run: swift test -c release --jobs 2
 
-      - name: Build and check native usage tracker
+      - name: Check usage tracker on runner architecture
         shell: bash
         run: |
           set -euo pipefail
-          bash extensions/ai-usage/build.sh
+          swift build --package-path extensions/ai-usage -c release --jobs 2
           BIN="$(swift build --package-path extensions/ai-usage -c release --show-bin-path)"
           "$BIN/UsageChecks"
           python3 extensions/ai-usage/smoke.py \
-            extensions/ai-usage/dist/org.local.boringnotch.ai-usage.bnplugin/Contents/MacOS/AIUsage
-          extensions/ai-usage/dist/notch-usage --demo --output "$RUNNER_TEMP/usage-demo/usage.json"
+            "$BIN/libAIUsage.dylib"
+          "$BIN/notch-usage" --demo --output "$RUNNER_TEMP/usage-demo/usage.json"
+
+      - name: Package tracker for Apple Silicon
+        run: bash extensions/ai-usage/build.sh --arch arm64
 
       - name: Sign and package personal build
         shell: bash
