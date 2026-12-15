@@ -133,6 +133,9 @@ final class DesktopNotchHostingView<Content: View>: NSHostingView<Content> {
         windowMoveObserver = nil
     }
 
+    // Swift 6.2/6.3's inliner crashes on this isolated generic NSHostingView
+    // destructor. Keep teardown isolated and leave rendering fully optimized.
+    @_optimize(none)
     isolated deinit {
         stopMonitoring()
     }

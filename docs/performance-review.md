@@ -14,6 +14,8 @@ Reviewed base: `284b2a5` (2026-12-15). Target: an 8 GB Apple Silicon Mac.
 
 NSCache cost limits are eviction guidance, not strict process-memory ceilings. Frameworks, decoded artwork, rendering surfaces, camera capture, and native extensions consume additional memory.
 
+The personal CI build explicitly disables code-coverage instrumentation for Release. A reproducible Swift 6.2/6.3 optimizer crash in the generic desktop host's isolated destructor is worked around with `@_optimize(none)` on that destructor only. Main-actor cleanup and optimized rendering are preserved; the isolated component passes a standalone optimized compile with the workaround.
+
 ## Reviewed behavior and remaining hotspots
 
 - Audio capture already tears down when the waveform preference is disabled or playback stops. Its FFT buffers are reused. With the waveform enabled, capture/FFT can continue while music plays even when its views are not visible; visibility-based capture gating needs separate lifecycle work to preserve collapsed visualizers and multiple displays.
