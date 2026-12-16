@@ -48,14 +48,14 @@ Boring Notch — Ishaan personal Release (Apple Silicon)
 1. Quit the existing Boring Notch before using this build. Keep a backup if replacing it.
 2. Move Boring Notch.app to a stable location and open it. This is locally/ad-hoc
    signed, not notarized; macOS may require Privacy & Security > Open Anyway.
-3. Settings > Extensions: install AIUsageAndWorkspace-development.zip and review its local
-   extension approval. The personal build explicitly supports local extensions.
+3. AI Usage and Workspace are built into this personal app and appear as notch tabs.
+   Uninstall the old AI Usage extension to avoid duplicate tabs. No extension install is needed.
 4. Run the included collector from Terminal:
    ./notch-usage --output "$HOME/Library/Application Support/NotchUsage/usage.json"
    For Claude Keychain consent, run manually with --allow-keychain-prompt.
-5. AI Usage extension settings: choose ~/Library/Application Support/NotchUsage.
+5. Open the AI Usage tab and choose ~/Library/Application Support/NotchUsage.
 6. To show and control the GCE VM, run ./install-vm-helper.sh. In the extension
-   settings, choose ~/Library/Application Support/BoringNotchVM for Workspace.
+   tab, choose ~/Library/Application Support/BoringNotchVM for Workspace.
    CPU comes from Cloud Monitoring; guest disk free space requires the Ops Agent.
 
 The gcloud helper runs briefly every minute and exits. The usage collector runs

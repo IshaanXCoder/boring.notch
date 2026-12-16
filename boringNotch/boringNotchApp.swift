@@ -386,6 +386,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if BN_PERSONAL_BUILD
+        PersonalWorkspaceTabs.shared.register()
+        #endif
         tabSwitchingController.start()
         // Publish before Settings discovery or secure-host observation. The registry
         // retains the provider; each mount observes the existing shared music model.
